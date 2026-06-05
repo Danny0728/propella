@@ -1,0 +1,41 @@
+# Local UI + API in Docker; MongoDB from ./backend/.env (Atlas or any reachable URI).
+# Atlas: Network Access must allow the machine running Docker (or 0.0.0.0/0 for dev).
+#
+# Optional local MongoDB: docker run -d -p 27017:27017 --name mongo mongo:7
+# then set MONGO_URL=mongodb://host.docker.internal:27017 in backend/.env (macOS/Windows).
+#
+# UI: http://localhost:3000  · API: http://localhost:8000/docs
+
+services:
+  backend:
+    build: ./backend
+    command: uvicorn server:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    volumes:
+      - ./backend:/app
+
+  frontend:
+    image: node:20-alpine
+    working_dir: /app
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: 0.0.0.0
+      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
+      # Same-origin /api → CRA proxy → backend
+      REACT_APP_BACKEND_URL: ""
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    command: sh -c "npm install && npm start"
+    stdin_open: true
+    tty: true
+    depends_on:
+      - backend
+
+volumes:
+  frontend_node_modules:
