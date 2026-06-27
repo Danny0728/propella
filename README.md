@@ -238,3 +238,5 @@ After login: `/`, `/leads`, `/calls`, `/agents`, `/admin`, `/properties`, `/meet
 Project-specific; set your license and org name as needed.
 
 If you want this README to mention a specific **company name**, **support contact**, or **deployment platform** (e.g. VPS, Railway), add a short section at the end for your team.
+
+docker exec propella-backend-1 python seed_superadmin.py --email you@example.com --password YourPass@123

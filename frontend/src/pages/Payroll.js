@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import api from '../utils/api';
 import { DollarSign, Download, RefreshCw, AlertTriangle, FileText } from 'lucide-react';
 
 export default function Payroll() {
   const { user } = useAuth();
+  const toast = useToast();
   const isAdmin = user?.role === 'admin';
   const isHR = user?.role === 'hr' || user?.role === 'manager' || isAdmin;
   const [payrolls, setPayrolls] = useState([]);
@@ -28,9 +30,9 @@ export default function Payroll() {
     setGenerating(true);
     try {
       const res = await api.post('/api/payroll/generate', { month, year });
-      alert(res.data.message);
+      toast.success(res.data.message);
       load();
-    } catch (err) { alert(err.response?.data?.detail || 'Error generating payroll'); }
+    } catch (err) { toast.error(err.response?.data?.detail || 'Error generating payroll'); }
     finally { setGenerating(false); }
   };
 
@@ -40,7 +42,7 @@ export default function Payroll() {
       const url = window.URL.createObjectURL(new Blob([res.data]));
       const a = document.createElement('a'); a.href = url; a.download = `salary_slip_${payrollId}.pdf`;
       document.body.appendChild(a); a.click(); a.remove(); window.URL.revokeObjectURL(url);
-    } catch (err) { alert('Error downloading PDF'); }
+    } catch (err) { toast.error('Error downloading PDF'); }
   };
 
   const totalPay = payrolls.reduce((s, p) => s + (p.total_pay || 0), 0);

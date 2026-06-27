@@ -1,107 +1,107 @@
-from fastapi import APIRouter, HTTPException, Depends, Query, UploadFile, File
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 import httpx
 import os
-from auth import require_admin
-from database import config_collection
-from models import ConfigUpdate, generate_uuid
-from audit import log_audit
+import base64
+from auth import get_current_user, require_permission
+from database import org_config
+from models import OrgConfigUpdate
 from datetime import datetime
 
 router = APIRouter(prefix="/api/config", tags=["config"])
 
+MIME_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+}
+
 DEFAULT_CONFIG = {
-    "type": "app_config",
-    "app_name": "DubaiProp Hub",
-    "dashboard_headline": "Cross-Border Real Estate CRM",
+    "app_name": "Propella CRM",
+    "dashboard_headline": "Welcome to your CRM",
     "total_sales_display": "1K+",
     "total_properties_display": "100+",
     "monthly_target_meetings": 8,
-    "base_payout_per_meeting": 1875,
-    "bonus_payout_above_target": 3000,
+    "base_payout_per_meeting": 500.0,
+    "bonus_payout_above_target": 1000.0,
     "commission_percentage": 1.0,
     "commission_percentage_alt": 0.8,
-    "currency": "AED",
+    "currency": "USD",
     "show_app_name": True,
     "show_tagline": True,
     "logo_shape": "square",
-    "aed_to_inr_rate": 22.5,
-    "rechurn_days": 15,
+    "usd_to_inr_rate": 83.0,
+    "rechurn_days": 7,
 }
 
 @router.post("/upload-logo")
-async def upload_logo(file: UploadFile = File(...), admin=Depends(require_admin)):
-    """Upload a new logo image."""
-    import shutil
-    allowed = [".jpg", ".jpeg", ".png", ".svg", ".webp"]
+async def upload_logo(file: UploadFile = File(...), admin=Depends(require_permission("manage_config"))):
+    """Upload a new logo image, stored as a data URI on the org config."""
     ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in allowed:
-        raise HTTPException(status_code=400, detail="Only image files allowed")
+    if ext not in MIME_TYPES or ext == ".ico":
+        raise HTTPException(status_code=400, detail="Only JPG, PNG, SVG, or WEBP images allowed")
     content = await file.read()
-    logo_path = "/var/www/assets/logo.jpg"
-    with open(logo_path, "wb") as f:
-        f.write(content)
-    return {"message": "Logo updated successfully", "path": "/logo.jpg"}
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image too large (max 2MB)")
+    data_uri = f"data:{MIME_TYPES[ext]};base64,{base64.b64encode(content).decode()}"
+    await org_config.update_one(
+        {"org_id": admin["org_id"]},
+        {"$set": {"logo_data": data_uri, "updated_at": datetime.utcnow().isoformat()}},
+        upsert=True,
+    )
+    return {"message": "Logo updated successfully", "logo_data": data_uri}
 
 @router.post("/upload-favicon")
-async def upload_favicon(file: UploadFile = File(...), admin=Depends(require_admin)):
-    """Upload a new favicon."""
-    data = await file.read()
-    ext = os.path.splitext(file.filename)[1].lower() or '.png'
-    for path in ["/var/www/assets/favicon.ico", "/var/www/assets/favicon.svg", "/var/www/assets/favicon.png"]:
-        try:
-            import os as _os
-            if _os.path.exists(path):
-                _os.remove(path)
-        except: pass
-    save_path = f"/var/www/assets/favicon{ext}"
-    with open(save_path, "wb") as f:
-        f.write(data)
-    return {"message": "Favicon updated", "path": f"/favicon{ext}"}
+async def upload_favicon(file: UploadFile = File(...), admin=Depends(require_permission("manage_config"))):
+    """Upload a new favicon, stored as a data URI on the org config."""
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in MIME_TYPES:
+        raise HTTPException(status_code=400, detail="Only ICO, PNG, SVG, JPG, or WEBP images allowed")
+    content = await file.read()
+    if len(content) > 1 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image too large (max 1MB)")
+    data_uri = f"data:{MIME_TYPES[ext]};base64,{base64.b64encode(content).decode()}"
+    await org_config.update_one(
+        {"org_id": admin["org_id"]},
+        {"$set": {"favicon_data": data_uri, "updated_at": datetime.utcnow().isoformat()}},
+        upsert=True,
+    )
+    return {"message": "Favicon updated", "favicon_data": data_uri}
 
 @router.get("/exchange-rate")
-async def get_live_exchange_rate():
-    """Fetch live AED to INR rate from public API."""
+async def get_live_exchange_rate(user=Depends(get_current_user)):
+    """Fetch live USD to INR rate from public API."""
     try:
         async with httpx.AsyncClient(timeout=5) as client:
-            res = await client.get("https://open.er-api.com/v6/latest/AED")
+            res = await client.get("https://open.er-api.com/v6/latest/USD")
             data = res.json()
             rate = data["rates"]["INR"]
-            # Update config with latest rate
-            await config_collection.update_one(
-                {"type": "app_config"},
-                {"$set": {"aed_to_inr_rate": rate, "rate_updated_at": datetime.utcnow().isoformat()}}
+            await org_config.update_one(
+                {"org_id": user["org_id"]},
+                {"$set": {"usd_to_inr_rate": rate, "rate_updated_at": datetime.utcnow().isoformat()}},
+                upsert=True,
             )
-            return {"aed_to_inr_rate": rate, "source": "live", "updated_at": datetime.utcnow().isoformat()}
+            return {"usd_to_inr_rate": rate, "source": "live", "updated_at": datetime.utcnow().isoformat()}
     except Exception as e:
-        config = await config_collection.find_one({"type": "app_config"})
-        return {"aed_to_inr_rate": config.get("aed_to_inr_rate", 22.5) if config else 22.5, "source": "cached", "error": str(e)}
+        config = await org_config.find_one({"org_id": user["org_id"]})
+        return {"usd_to_inr_rate": config.get("usd_to_inr_rate", 83.0) if config else 83.0, "source": "cached", "error": str(e)}
 
 @router.get("")
-async def get_config():
-    """Get app configuration. Public for branding."""
-    config = await config_collection.find_one({"type": "app_config"}, {"_id": 0})
-    if not config:
-        # Create default
-        config = {**DEFAULT_CONFIG, "id": generate_uuid(), "created_at": datetime.utcnow().isoformat()}
-        await config_collection.insert_one(config)
-        config.pop("_id", None)
-    return config
+async def get_config(user=Depends(get_current_user)):
+    """Get org configuration."""
+    config = await org_config.find_one({"org_id": user["org_id"]}, {"_id": 0})
+    return {**DEFAULT_CONFIG, **(config or {})}
 
 @router.put("")
-async def update_config(req: ConfigUpdate, admin=Depends(require_admin)):
-    """Admin updates configuration."""
-    config = await config_collection.find_one({"type": "app_config"})
-    if not config:
-        config = {**DEFAULT_CONFIG, "id": generate_uuid(), "created_at": datetime.utcnow().isoformat()}
-        await config_collection.insert_one(config)
-
-    old_vals = {k: config.get(k) for k in req.dict().keys() if req.dict()[k] is not None}
+async def update_config(req: OrgConfigUpdate, admin=Depends(require_permission("manage_config"))):
+    """Admin updates org configuration."""
+    org_id = admin["org_id"]
     update_data = {k: v for k, v in req.dict().items() if v is not None}
     update_data["updated_at"] = datetime.utcnow().isoformat()
 
-    await config_collection.update_one({"type": "app_config"}, {"$set": update_data})
-    await log_audit(admin["id"], admin["name"], "update", "config", "app_config",
-                    old_value=old_vals, new_value=update_data)
+    await org_config.update_one({"org_id": org_id}, {"$set": update_data}, upsert=True)
 
-    updated = await config_collection.find_one({"type": "app_config"}, {"_id": 0})
-    return updated
+    config = await org_config.find_one({"org_id": org_id}, {"_id": 0})
+    return {**DEFAULT_CONFIG, **config}

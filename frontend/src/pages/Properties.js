@@ -16,7 +16,7 @@ export default function Properties() {
   const [showAddUnit, setShowAddUnit] = useState(null);
   const [devName, setDevName] = useState('');
   const [projectForm, setProjectForm] = useState({name:'',location:'',booking_start:'',description:''});
-  const [unitForm, setUnitForm] = useState({bedroom:'Studio',unit_type:'Apartment',area_sqft:'',price_aed:''});
+  const [unitForm, setUnitForm] = useState({bedroom:'Studio',unit_type:'Apartment',area_sqft:'',price_usd:''});
 
   const load = async () => {
     try {
@@ -42,8 +42,8 @@ export default function Properties() {
   };
 
   const addUnit = async (projectId) => {
-    await api.post('/api/v2/unit-types', {...unitForm, project_id: projectId, area_sqft: parseFloat(unitForm.area_sqft)||0, price_aed: parseFloat(unitForm.price_aed)||0});
-    setUnitForm({bedroom:'Studio',unit_type:'Apartment',area_sqft:'',price_aed:''});
+    await api.post('/api/v2/unit-types', {...unitForm, project_id: projectId, area_sqft: parseFloat(unitForm.area_sqft)||0, price_usd: parseFloat(unitForm.price_usd)||0});
+    setUnitForm({bedroom:'Studio',unit_type:'Apartment',area_sqft:'',price_usd:''});
     setShowAddUnit(null); load();
   };
 
@@ -51,7 +51,7 @@ export default function Properties() {
   const archiveProject = async (id) => { if(window.confirm('Archive project?')) { await api.delete('/api/v2/projects/'+id); load(); }};
   const archiveUnit = async (id) => { await api.delete('/api/v2/unit-types/'+id); load(); };
 
-  const fmt = (n) => n ? 'AED ' + Number(n).toLocaleString() : '-';
+  const fmt = (n) => n ? '$' + Number(n).toLocaleString() : '-';
 
   return (
     <div className="space-y-4">
@@ -133,7 +133,7 @@ export default function Properties() {
                           {UNIT_TYPE_OPTIONS.map(t => <option key={t}>{t}</option>)}
                         </select>
                         <input placeholder="Area (sqft)" type="number" value={unitForm.area_sqft} onChange={e => setUnitForm({...unitForm,area_sqft:e.target.value})} className="px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-xs focus:outline-none"/>
-                        <input placeholder="Price (AED)" type="number" value={unitForm.price_aed} onChange={e => setUnitForm({...unitForm,price_aed:e.target.value})} className="px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-xs focus:outline-none"/>
+                        <input placeholder="Price (USD)" type="number" value={unitForm.price_usd} onChange={e => setUnitForm({...unitForm,price_usd:e.target.value})} className="px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-xs focus:outline-none"/>
                       </div>
                       <div className="flex gap-2">
                         <button onClick={() => addUnit(project.id)} className="px-3 py-1.5 bg-primary-500 text-dark-900 rounded-lg text-xs font-medium">Add</button>
@@ -152,7 +152,7 @@ export default function Properties() {
                               <span className="text-white text-xs">{unit.bedroom}</span>
                               <span className="text-dark-400 text-xs">{unit.unit_type}</span>
                               {unit.area_sqft > 0 && <span className="text-dark-400 text-xs">{unit.area_sqft} sqft</span>}
-                              <span className="text-primary-400 text-xs font-medium">{fmt(unit.price_aed)}</span>
+                              <span className="text-primary-400 text-xs font-medium">{fmt(unit.price_usd)}</span>
                             </div>
                             {isAdmin && <button onClick={() => archiveUnit(unit.id)} className="p-1 bg-red-500/10 text-red-400 rounded hover:bg-red-500/20"><Trash2 className="w-3 h-3"/></button>}
                           </div>

@@ -28,7 +28,7 @@ class UnitTypeCreate(BaseModel):
     bedroom: str  # studio/1br/2br/3br/4br/5br
     unit_type: str  # apartment/villa
     area_sqft: float = 0
-    price_aed: float = 0
+    price_usd: float = 0
 
 # --- Developers ---
 @router.get("/developers")
@@ -104,7 +104,7 @@ async def create_unit_type(body: UnitTypeCreate, admin=Depends(require_admin)):
         "project_name": project["name"], "developer_name": project.get("developer_name",""),
         "developer_id": project.get("developer_id",""),
         "bedroom": body.bedroom, "unit_type": body.unit_type,
-        "area_sqft": body.area_sqft, "price_aed": body.price_aed,
+        "area_sqft": body.area_sqft, "price_usd": body.price_usd,
         "is_deleted": False, "created_at": datetime.utcnow().isoformat()
     }
     await unit_types_col.insert_one(doc)

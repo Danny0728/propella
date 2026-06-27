@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import api from '../utils/api';
 import { can } from '../utils/roles';
 import {
@@ -21,12 +22,13 @@ const STATUS_COLORS = {
 
 export default function Leads() {
   const { user } = useAuth();
-  const isAdmin = can.viewAllLeads(user?.role);
+  const toast = useToast();
+  const isAdmin = can.viewAllLeads(user);
   const isManager = user?.role === 'manager';
-  const canUpload = can.uploadBulk(user?.role);
-  const canAssign = can.assignLeads(user?.role);
-  const canSoftDelete = can.softDeleteLead(user?.role);
-  const canPermDelete = can.permDeleteLead(user?.role);
+  const canUpload = can.uploadBulk(user);
+  const canAssign = can.assignLeads(user);
+  const canSoftDelete = can.softDeleteLead(user);
+  const canPermDelete = can.permDeleteLead(user);
   const [leads, setLeads] = useState([]);
   const [agents, setAgents] = useState([]);
   const [total, setTotal] = useState(0);
@@ -51,7 +53,7 @@ export default function Leads() {
 
   const handleUndo = async () => {
     const stack = window.__undoStack || [];
-    if (stack.length === 0) { alert('Nothing to undo in this session'); return; }
+    if (stack.length === 0) { toast.info('Nothing to undo in this session'); return; }
     const prev = stack[stack.length - 1];
     try {
       if (prev.is_deleted === false) {
@@ -65,7 +67,7 @@ export default function Leads() {
       setUndoCount(window.__undoStack.length);
       loadLeads();
     } catch(e) {
-      alert('Undo failed: ' + (e.response?.data?.detail || e.message));
+      toast.error('Undo failed: ' + (e.response?.data?.detail || e.message));
     }
   };
   const [uploadCountry, setUploadCountry] = useState('');
@@ -109,15 +111,15 @@ export default function Leads() {
       params.set('limit', pageSize);
       params.set('skip', currentPage * pageSize);
       const res = await api.get(`/api/leads?${params}`);
-      setLeads(res.data.leads);
-      setTotal(res.data.total);
+      setLeads(res.data.leads || []);
+      setTotal(res.data.total || 0);
     } catch (err) { console.error(err); }
     finally { setLoading(false); }
   }, [search, statusFilter, assignedFilter, showArchived, agentFilter, occupationFilter, groupFilter, sortBy, pageSize, currentPage]);
 
   useEffect(() => {
     loadLeads();
-    if (isAdmin || isManager) api.get('/api/agents').then(res => setAgents(res.data.agents)).catch(e => console.log('agents error', e));
+    if (isAdmin || isManager) api.get('/api/agents').then(res => setAgents(res.data.agents || [])).catch(e => console.log('agents error', e));
   }, [loadLeads, isAdmin, isManager]);
 
   const handleSubmit = async (e) => {
@@ -130,7 +132,7 @@ export default function Leads() {
         await api.post('/api/leads', formData);
       }
       setShowForm(false); setEditingLead(null); resetForm(); loadLeads();
-    } catch (err) { alert(err.response?.data?.detail || 'Error'); }
+    } catch (err) { toast.error(err.response?.data?.detail || 'Error'); }
   };
 
   const handleDelete = async (id) => {
@@ -140,7 +142,7 @@ export default function Leads() {
       if (lead) saveForUndo({...lead, is_deleted: false});
       await api.delete(`/api/leads/${id}`);
       loadLeads();
-    } catch (err) { alert('Error'); }
+    } catch (err) { toast.error('Error'); }
   };
 
   const handleEdit = (lead) => {
@@ -164,8 +166,8 @@ export default function Leads() {
     if (true) {
       try {
         const res = await api.post('/api/calls/outbound', { phone_number: phone, lead_id: leadId, agent_id: user.id });
-        alert(res.data.message || 'Call initiated!');
-      } catch(err) { alert(err.response?.data?.detail || 'Error making call'); }
+        toast.success(res.data.message || 'Call initiated!');
+      } catch(err) { toast.error(err.response?.data?.detail || 'Error making call'); }
     }
   };
   const handleUpload = async (e) => {
@@ -176,10 +178,10 @@ export default function Leads() {
     try {
       let params = []; if(uploadCountry) params.push('default_country='+uploadCountry); if(uploadGroupName) params.push('group_name='+encodeURIComponent(uploadGroupName)); params.push('batch_size='+uploadBatchSize); const url = '/api/leads/upload' + (params.length ? '?'+params.join('&') : '');
       const res = await api.post(url, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-      alert(res.data.message);
+      toast.success(res.data.message);
       setShowUpload(false);
       loadLeads();
-    } catch (err) { alert(err.response?.data?.detail || 'Upload failed'); }
+    } catch (err) { toast.error(err.response?.data?.detail || 'Upload failed'); }
   };
 
   const handleAssign = async () => {
@@ -196,11 +198,11 @@ export default function Leads() {
         count_per_agent: assignForm.count_per_agent
       };
       const res = await api.post('/api/leads/assign', body);
-      alert(res.data.message);
+      toast.success(res.data.message);
       setShowAssign(false);
       setSelectedLeads([]);
       loadLeads();
-    } catch (err) { alert(err.response?.data?.detail || 'Assignment failed'); }
+    } catch (err) { toast.error(err.response?.data?.detail || 'Assignment failed'); }
   };
 
   const handleBulkUnassign = async () => {
@@ -213,16 +215,16 @@ export default function Leads() {
       await Promise.all(selectedLeads.map(id => api.put(`/api/leads/${id}`, { assigned_agent_id: null })));
       setSelectedLeads([]);
       loadLeads();
-    } catch(e) { alert('Error unassigning leads'); }
+    } catch(e) { toast.error('Error unassigning leads'); }
   };
 
   const handleRechurn = async () => {
     if (!window.confirm('Process re-churn for all eligible leads?')) return;
     try {
       const res = await api.post('/api/leads/process-rechurn');
-      alert(res.data.message);
+      toast.success(res.data.message);
       loadLeads();
-    } catch (err) { alert(err.response?.data?.detail || 'Re-churn failed'); }
+    } catch (err) { toast.error(err.response?.data?.detail || 'Re-churn failed'); }
   };
 
   const handleAddNote = async (e) => {
@@ -235,7 +237,7 @@ export default function Leads() {
       // Reload lead
       const res = await api.get(`/api/leads/${showNotes.id}`);
       setShowNotes(res.data);
-    } catch (err) { alert('Error adding note'); }
+    } catch (err) { toast.error('Error adding note'); }
   };
 
   const toggleSelect = (id) => {
@@ -258,7 +260,7 @@ export default function Leads() {
       await Promise.all(selectedLeads.map(id => api.put(`/api/leads/${id}`, { status })));
       setSelectedLeads([]);
       loadLeads();
-    } catch(e) { alert('Error updating status'); }
+    } catch(e) { toast.error('Error updating status'); }
   };
 
   const handleBulkDelete = async () => {
@@ -270,13 +272,13 @@ export default function Leads() {
       ));
       setSelectedLeads([]);
       loadLeads();
-    } catch (err) { alert('Error'); }
+    } catch (err) { toast.error('Error'); }
   };
   const handleRestore = async (id) => {
     try {
       await api.post(`/api/leads/${id}/restore`);
       loadLeads();
-    } catch (err) { alert('Error restoring lead'); }
+    } catch (err) { toast.error('Error restoring lead'); }
   };
   const resetForm = () => setFormData({
     name: '', phone: '', email: '', source: '', status: 'new',
@@ -456,7 +458,7 @@ export default function Leads() {
                       {lead.email && <span className="flex items-center gap-1"><Mail className="w-3 h-3" />{lead.email}</span>}
                       {lead.source && <span className="flex items-center gap-1"><Tag className="w-3 h-3" />{lead.source}</span>}
                       {lead.occupation && <span className="flex items-center gap-1 text-cyan-400"><span className="text-xs">💼</span>{lead.occupation}</span>}
-                      {lead.budget && <span className="flex items-center gap-1"><span className="text-xs font-medium text-dark-400">AED</span>&nbsp;{lead.budget}</span>}
+                      {lead.budget && <span className="flex items-center gap-1"><span className="text-xs font-medium text-dark-400">$</span>&nbsp;{lead.budget}</span>}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
@@ -528,7 +530,7 @@ export default function Leads() {
                         <option value="">-- Select Unit Type --</option>
                         <option value="not_finalised">Not Finalised</option>
                         {propertyTree.find(d=>d.id===selDev)?.projects?.find(p=>p.id===selProject)?.unit_types?.map(u => (
-                          <option key={u.id} value={u.id}>{u.bedroom} {u.unit_type} {u.area_sqft ? '('+u.area_sqft+'sqft)' : ''} {u.price_aed ? '- AED '+Number(u.price_aed).toLocaleString() : ''}</option>
+                          <option key={u.id} value={u.id}>{u.bedroom} {u.unit_type} {u.area_sqft ? '('+u.area_sqft+'sqft)' : ''} {u.price_usd ? '- $'+Number(u.price_usd).toLocaleString() : ''}</option>
                         ))}
                       </select>
                     )}
@@ -536,7 +538,7 @@ export default function Leads() {
                   </div>
                 </div>
                 <div><label className="block text-sm text-dark-300 mb-1">Occupation / Profession</label><input type="text" value={formData.occupation} onChange={e => setFormData({...formData, occupation: e.target.value})} placeholder="e.g. Business Owner, Doctor" className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
-                <div><label className="block text-sm text-dark-300 mb-1">Budget (AED)</label><input type="text" value={formData.budget} onChange={e => setFormData({...formData, budget: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
+                <div><label className="block text-sm text-dark-300 mb-1">Budget (USD)</label><input type="text" value={formData.budget} onChange={e => setFormData({...formData, budget: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div><label className="block text-sm text-dark-300 mb-1">Status</label><select value={formData.status} onChange={e => setFormData({...formData, status: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm">{STATUS_OPTIONS.map(s => <option key={s} value={s}>{s.replace('_',' ')}</option>)}</select></div>
@@ -754,7 +756,7 @@ export default function Leads() {
                       await api.put(`/api/leads/${showDetail.id}`, { assigned_agent_id: e.target.value || null });
                       loadLeads();
                       setShowDetail(prev => ({...prev, assigned_agent_id: e.target.value}));
-                    } catch { alert('Error reassigning lead'); }
+                    } catch { toast.error('Error reassigning lead'); }
                   }}
                   className="flex-1 px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"
                 >

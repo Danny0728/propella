@@ -1,87 +1,255 @@
 import os
-import jwt
+import hashlib
+import secrets
 import bcrypt
-import string
-import random
 from datetime import datetime, timedelta
-from fastapi import HTTPException, Request
-from database import users_collection
+from typing import List, Optional
 
-JWT_SECRET = os.environ.get("JWT_SECRET", "crm_telephony_secret_key_2025_xk9Lm")
+import jwt
+from fastapi import HTTPException, Request, Depends
+from dotenv import load_dotenv
+
+from database import users, organizations
+
+load_dotenv()
+
+JWT_SECRET = os.getenv("JWT_SECRET", "propella_secret_change_me")
 JWT_ALGORITHM = "HS256"
-JWT_EXPIRATION_HOURS = 24
+JWT_EXPIRY_HOURS = 24
 
+# Hierarchy level — higher number = more access
 ROLE_HIERARCHY = {
+    "executive": 1,
+    "manager": 2,
+    "sales_lead": 3,
+    "director": 4,
     "admin": 5,
-    "toplevman": 4,
-    "manager": 3,
-    "marketing": 3,
-    "hr": 2,
-    "executive": 1
 }
 
+# Permissions each hierarchy role gets by default
+ROLE_DEFAULT_PERMISSIONS = {
+    "executive": [
+        "view_own_leads", "add_lead", "log_call", "add_meeting",
+        "view_own_calls", "view_own_meetings", "view_own_payroll",
+    ],
+    "manager": [
+        "view_own_leads", "add_lead", "log_call", "add_meeting",
+        "view_own_calls", "view_own_meetings", "view_own_payroll",
+        "view_team_leads", "assign_leads", "view_team_calls",
+        "view_team_meetings", "view_team_payroll",
+    ],
+    "sales_lead": [
+        "view_own_leads", "add_lead", "log_call", "add_meeting",
+        "view_own_calls", "view_own_meetings", "view_own_payroll",
+        "view_team_leads", "assign_leads", "view_team_calls",
+        "view_team_meetings", "view_team_payroll", "view_reports",
+    ],
+    "director": [
+        "view_own_leads", "add_lead", "log_call", "add_meeting",
+        "view_own_calls", "view_own_meetings", "view_own_payroll",
+        "view_team_leads", "assign_leads", "view_team_calls",
+        "view_team_meetings", "view_team_payroll", "view_reports",
+        "view_deals", "view_properties",
+    ],
+    "admin": [
+        "view_own_leads", "add_lead", "log_call", "add_meeting",
+        "view_own_calls", "view_own_meetings", "view_own_payroll",
+        "view_team_leads", "assign_leads", "view_team_calls",
+        "view_team_meetings", "view_team_payroll", "view_reports",
+        "view_deals", "manage_deals", "view_properties", "manage_properties",
+        "manage_users", "manage_config", "view_audit_logs",
+        "view_revenue_dashboard", "manage_payroll", "approve_incentives",
+        "bulk_upload_leads",
+    ],
+    "hr": [
+        "view_payroll", "manage_payroll", "view_attendance",
+        "view_activity", "view_location", "manage_incentives",
+        "onboard_users",
+    ],
+    "marketing": [
+        "bulk_upload_leads", "view_lead_groups", "manage_lead_groups",
+        "view_meta_settings", "manage_meta_settings",
+    ],
+    "it": [],
+}
+
+
+# ---------------------------------------------------------------------------
+# Password helpers
+# ---------------------------------------------------------------------------
+
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
 
 def verify_password(password: str, hashed: str) -> bool:
-    return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
+    return bcrypt.checkpw(password.encode(), hashed.encode())
 
-def generate_password(length=10):
-    chars = string.ascii_letters + string.digits + "!@#$"
-    return ''.join(random.choice(chars) for _ in range(length))
 
-def create_token(user_id: str, role: str) -> str:
+# ---------------------------------------------------------------------------
+# Token helpers
+# ---------------------------------------------------------------------------
+
+def create_token(user_id: str, org_id: Optional[str], role: str,
+                 permissions: List[str], is_superadmin: bool) -> str:
     payload = {
         "user_id": user_id,
+        "org_id": org_id,
         "role": role,
-        "exp": datetime.utcnow() + timedelta(hours=JWT_EXPIRATION_HOURS),
-        "iat": datetime.utcnow()
+        "permissions": permissions,
+        "is_superadmin": is_superadmin,
+        "exp": datetime.utcnow() + timedelta(hours=JWT_EXPIRY_HOURS),
+        "iat": datetime.utcnow(),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
 
 def decode_token(token: str) -> dict:
     try:
         return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
     except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
+        raise HTTPException(401, "Token expired")
     except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail="Invalid token")
+        raise HTTPException(401, "Invalid token")
 
-async def get_current_user(request: Request):
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or invalid authorization header")
-    token = auth_header.split(" ")[1]
+
+# ---------------------------------------------------------------------------
+# Invitation token helpers
+# ---------------------------------------------------------------------------
+
+def generate_invite_token() -> tuple[str, str]:
+    """Returns (raw_token, token_hash). Store hash; send raw in email."""
+    raw = secrets.token_urlsafe(32)
+    hashed = hashlib.sha256(raw.encode()).hexdigest()
+    return raw, hashed
+
+
+def hash_invite_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# FastAPI dependencies
+# ---------------------------------------------------------------------------
+
+def _extract_token(request: Request) -> str:
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        raise HTTPException(401, "Missing or invalid authorization header")
+    return header.split(" ", 1)[1]
+
+
+async def get_current_user(request: Request) -> dict:
+    token = _extract_token(request)
     payload = decode_token(token)
-    user = await users_collection.find_one({"id": payload["user_id"], "is_deleted": {"$ne": True}})
+    user = await users.find_one({"_id": payload["user_id"], "is_active": True})
     if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    if not user.get("is_active", True):
-        raise HTTPException(status_code=403, detail="Account is disabled")
+        raise HTTPException(401, "User not found or inactive")
     return user
 
-async def require_admin(request: Request):
+
+async def require_superadmin(request: Request) -> dict:
     user = await get_current_user(request)
-    if user.get("role") not in ["admin", "toplevman"]:
-        raise HTTPException(status_code=403, detail="Admin access required")
+    if not user.get("is_superadmin"):
+        raise HTTPException(403, "Superadmin access required")
     return user
 
 
-async def require_true_admin(request: Request):
-    user = await get_current_user(request)
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Super admin only")
-    return user
-async def require_role(request: Request, min_role: str = "executive"):
-    user = await get_current_user(request)
-    user_level = ROLE_HIERARCHY.get(user.get("role", "executive"), 0)
-    required_level = ROLE_HIERARCHY.get(min_role, 0)
-    if user_level < required_level:
-        raise HTTPException(status_code=403, detail=f"Requires {min_role} role or higher")
-    return user
+def require_permission(permission: str):
+    """Returns a FastAPI dependency that checks for a specific permission."""
+    async def _dep(request: Request) -> dict:
+        user = await get_current_user(request)
+        if user.get("is_superadmin"):
+            return user
+        if permission not in user.get("permissions", []):
+            raise HTTPException(403, f"Permission '{permission}' required")
+        return user
+    return _dep
 
-async def require_admin_or_manager(request: Request):
-    return await require_role(request, "manager")
 
-async def require_hr_or_above(request: Request):
-    return await require_role(request, "hr")
+def require_role(min_role: str):
+    """Returns a FastAPI dependency that enforces minimum hierarchy level."""
+    async def _dep(request: Request) -> dict:
+        user = await get_current_user(request)
+        if user.get("is_superadmin"):
+            return user
+        level = ROLE_HIERARCHY.get(user.get("role", "executive"), 0)
+        required = ROLE_HIERARCHY.get(min_role, 0)
+        if level < required:
+            raise HTTPException(403, f"Role '{min_role}' or higher required")
+        return user
+    return _dep
+
+
+# ---------------------------------------------------------------------------
+# Visibility resolver — returns user IDs the current user can see
+# ---------------------------------------------------------------------------
+
+async def get_visible_user_ids(current_user: dict) -> List[str]:
+    """
+    Resolves the subtree of user IDs visible to `current_user` based on
+    the reports_to chain.
+
+    - admin / superadmin  → all users in org
+    - director            → their sales_leads + managers + executives (3 hops)
+    - sales_lead          → their managers + executives (2 hops)
+    - manager             → their executives (1 hop)
+    - executive           → only themselves
+    - functional roles    → only themselves (unless they also have hierarchy role)
+    """
+    if current_user.get("is_superadmin"):
+        return []  # caller should skip filter for superadmin
+
+    org_id = current_user["org_id"]
+    role = current_user.get("role", "executive")
+    uid = current_user["_id"]
+
+    if role == "admin":
+        all_users = await users.find(
+            {"org_id": org_id, "is_active": True},
+            {"_id": 1}
+        ).to_list(None)
+        return [u["_id"] for u in all_users]
+
+    visible = [uid]
+    current_level_ids = [uid]
+
+    max_hops = {"director": 3, "sales_lead": 2, "manager": 1}.get(role, 0)
+
+    for _ in range(max_hops):
+        children = await users.find(
+            {"org_id": org_id, "reports_to": {"$in": current_level_ids}, "is_active": True},
+            {"_id": 1}
+        ).to_list(None)
+        child_ids = [c["_id"] for c in children]
+        if not child_ids:
+            break
+        visible.extend(child_ids)
+        current_level_ids = child_ids
+
+    return visible
+
+
+# ---------------------------------------------------------------------------
+# Seat limit check
+# ---------------------------------------------------------------------------
+
+async def check_seat_limit(org_id: str):
+    org = await organizations.find_one({"_id": org_id})
+    if not org:
+        raise HTTPException(404, "Organization not found")
+    count = await users.count_documents(
+        {"org_id": org_id, "is_active": True, "is_superadmin": {"$ne": True}}
+    )
+    if count >= org.get("max_users", 20):
+        raise HTTPException(403, "Seat limit reached. Contact support to upgrade.")
+
+
+# ---------------------------------------------------------------------------
+# Effective permissions helper
+# ---------------------------------------------------------------------------
+
+def effective_permissions(role: str, extra_permissions: List[str]) -> List[str]:
+    base = set(ROLE_DEFAULT_PERMISSIONS.get(role, []))
+    base.update(extra_permissions)
+    return sorted(base)
