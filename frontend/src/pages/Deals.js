@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import api from '../utils/api';
 import { Plus, Briefcase, DollarSign, Check, X } from 'lucide-react';
 
@@ -11,6 +12,7 @@ const STATUS_COLORS = {
 
 export default function Deals() {
   const { user } = useAuth();
+  const toast = useToast();
   const isAdmin = ['admin','toplevman'].includes(user?.role);
   const [deals, setDeals] = useState([]);
   const [leads, setLeads] = useState([]);
@@ -43,25 +45,25 @@ export default function Deals() {
     try {
       await api.post('/api/deals', data);
       setShowForm(false); setForm({ lead_id: '', property_id: '', deal_value: '', notes: '' }); load();
-    } catch (err) { alert(err.response?.data?.detail || 'Error'); }
+    } catch (err) { toast.error(err.response?.data?.detail || 'Error'); }
   };
 
   const handleClose = async (id) => {
     if (!window.confirm('Mark this deal as CLOSED?')) return;
     try { await api.put(`/api/deals/${id}`, { status: 'closed' }); load(); }
-    catch (err) { alert('Error'); }
+    catch (err) { toast.error('Error'); }
   };
 
   const handleDelete = async (id) => {
     if (!window.confirm('Permanently archive this deal? This cannot be undone easily.')) return;
     try { await api.delete(`/api/deals/${id}`); load(); }
-    catch(e) { alert('Error archiving deal'); }
+    catch(e) { toast.error('Error archiving deal'); }
   };
 
   const handleCancel = async (id) => {
     if (!window.confirm('Cancel this deal?')) return;
     try { await api.put(`/api/deals/${id}`, { status: 'cancelled' }); load(); }
-    catch (err) { alert('Error'); }
+    catch (err) { toast.error('Error'); }
   };
 
   const selectProperty = (propId) => {
@@ -91,8 +93,8 @@ export default function Deals() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-white">AED {totalValue.toLocaleString()}</div><div className="text-sm text-dark-400">Closed Deal Value</div></div>
-        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-green-400">AED {totalCommission.toLocaleString()}</div><div className="text-sm text-dark-400">Total Commission</div></div>
+        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-white">${totalValue.toLocaleString()}</div><div className="text-sm text-dark-400">Closed Deal Value</div></div>
+        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-green-400">${totalCommission.toLocaleString()}</div><div className="text-sm text-dark-400">Total Commission</div></div>
         <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-white">{deals.filter(d => d.status === 'closed').length}</div><div className="text-sm text-dark-400">Closed Deals</div></div>
       </div>
 
@@ -110,8 +112,8 @@ export default function Deals() {
                 <div className="flex flex-wrap gap-3 text-xs text-dark-400">
                   <span>Lead: {d.lead_name}</span>
                   <span>Agent: {d.agent_name}</span>
-                  <span className="text-white font-medium">AED {d.deal_value?.toLocaleString()}</span>
-                  <span className="text-green-400">Commission: AED {d.commission_amount?.toLocaleString()} ({d.commission_percentage}%)</span>
+                  <span className="text-white font-medium">${d.deal_value?.toLocaleString()}</span>
+                  <span className="text-green-400">Commission: ${d.commission_amount?.toLocaleString()} ({d.commission_percentage}%)</span>
                   <span>{new Date(d.created_at).toLocaleDateString()}</span>
                   {(() => { const t = getCommissionTimer(d); return t ? <span className={`font-medium ${t.color}`}>⏱ Commission due: {t.label}</span> : null; })()}
                 </div>
@@ -139,8 +141,8 @@ export default function Deals() {
             </div>
             <form onSubmit={handleSubmit} className="p-5 space-y-4">
               <div><label className="block text-sm text-dark-300 mb-1">Lead *</label><select value={form.lead_id} onChange={e => setForm({...form, lead_id: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Lead</option>{leads.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>
-              <div><label className="block text-sm text-dark-300 mb-1">Property *</label><select value={form.property_id} onChange={e => selectProperty(e.target.value)} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Property</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name} - AED {p.value?.toLocaleString()}</option>)}</select></div>
-              <div><label className="block text-sm text-dark-300 mb-1">Deal Value (AED) *</label><input type="number" value={form.deal_value} onChange={e => setForm({...form, deal_value: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
+              <div><label className="block text-sm text-dark-300 mb-1">Property *</label><select value={form.property_id} onChange={e => selectProperty(e.target.value)} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Property</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name} - ${p.value?.toLocaleString()}</option>)}</select></div>
+              <div><label className="block text-sm text-dark-300 mb-1">Deal Value (USD) *</label><input type="number" value={form.deal_value} onChange={e => setForm({...form, deal_value: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
               <div><label className="block text-sm text-dark-300 mb-1">Notes</label><textarea value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm resize-none h-16" /></div>
               <div className="flex gap-3"><button type="button" onClick={() => setShowForm(false)} className="flex-1 py-2.5 bg-dark-800 text-dark-300 rounded-lg text-sm">Cancel</button><button type="submit" className="flex-1 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 rounded-lg text-sm font-medium">Create Deal</button></div>
             </form>

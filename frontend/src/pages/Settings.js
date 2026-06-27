@@ -1,30 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useConfig } from '../contexts/ConfigContext';
+import { useToast } from '../contexts/ToastContext';
 import api from '../utils/api';
 import { Settings as SettingsIcon, Save, Shield } from 'lucide-react';
 
 export default function Settings() {
   const { user } = useAuth();
-  const [config, setConfig] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const { config, setConfig } = useConfig();
+  const toast = useToast();
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    api.get('/api/config').then(r => { setConfig(r.data); setLoading(false); }).catch(() => setLoading(false));
-  }, []);
 
   const handleSave = async () => {
     setSaving(true);
     try {
       const res = await api.put('/api/config', config);
       setConfig(res.data);
-      alert('Settings saved!');
-    } catch (err) { alert(err.response?.data?.detail || 'Error saving'); }
+      toast.success('Settings saved!');
+    } catch (err) { toast.error(err.response?.data?.detail || 'Error saving'); }
     finally { setSaving(false); }
   };
 
   if (user?.role !== 'admin') return <div className="glass rounded-xl p-8 text-center"><Shield className="w-12 h-12 text-dark-500 mx-auto mb-3" /><p className="text-dark-400">Admin access required</p></div>;
-  if (loading) return <div className="flex justify-center h-32"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500"></div></div>;
+  if (!config) return <div className="flex justify-center h-32"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500"></div></div>;
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -38,7 +36,7 @@ export default function Settings() {
         <div>
           <label className="block text-sm text-dark-300 mb-2">App Logo</label>
           <div className="flex items-center gap-4">
-            <img src="/logo.jpg" alt="Current Logo" className="w-16 h-16 rounded-xl object-cover border border-dark-600" onError={e => e.target.style.display='none'} />
+            <img src={config?.logo_data || '/logo.jpg'} alt="Current Logo" className="w-16 h-16 rounded-xl object-cover border border-dark-600" onError={e => e.target.style.display='none'} />
             <div>
               <input type="file" accept="image/*" id="logo-upload" className="hidden" onChange={async (e) => {
                 const file = e.target.files[0];
@@ -46,10 +44,10 @@ export default function Settings() {
                 const formData = new FormData();
                 formData.append('file', file);
                 try {
-                  await api.post('/api/config/upload-logo', formData, {headers:{'Content-Type':'multipart/form-data'}});
-                  alert('Logo updated! Refresh the page to see it.');
-                  window.location.reload();
-                } catch(err) { alert('Error uploading logo'); }
+                  const res = await api.post('/api/config/upload-logo', formData, {headers:{'Content-Type':'multipart/form-data'}});
+                  setConfig(c => ({...c, logo_data: res.data.logo_data}));
+                  toast.success('Logo updated!');
+                } catch(err) { toast.error(err.response?.data?.detail || 'Error uploading logo'); }
               }} />
               <label htmlFor="logo-upload" className="cursor-pointer px-4 py-2 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 rounded-lg text-sm border border-blue-500/20">
                 📁 Upload New Logo
@@ -69,7 +67,7 @@ export default function Settings() {
               <button key={val} onClick={() => setConfig({...config, logo_shape: val})}
                 className={`flex flex-col items-center gap-2 p-3 rounded-lg border transition-colors ${config?.logo_shape === val || (!config?.logo_shape && val==='square') ? 'border-primary-500 bg-primary-500/10' : 'border-dark-600 bg-dark-800 hover:border-dark-500'}`}>
                 <div className={`${cls} bg-dark-600 overflow-hidden border border-dark-500`}>
-                  <img src="/logo.jpg" className="w-full h-full object-cover" alt="" />
+                  <img src={config?.logo_data || '/logo.jpg'} className="w-full h-full object-cover" alt="" />
                 </div>
                 <span className="text-xs text-dark-300">{label}</span>
               </button>
@@ -79,7 +77,7 @@ export default function Settings() {
         <div>
           <label className="block text-sm text-dark-300 mb-2">Favicon (Browser Tab Icon)</label>
           <div className="flex items-center gap-4">
-            <img src="/favicon.svg" alt="Current Favicon" className="w-10 h-10 rounded object-cover border border-dark-600" onError={e => e.target.style.display='none'} />
+            <img src={config?.favicon_data || '/favicon.svg'} alt="Current Favicon" className="w-10 h-10 rounded object-cover border border-dark-600" onError={e => e.target.style.display='none'} />
             <div>
               <input type="file" accept="image/*,.svg,.ico" id="favicon-upload" className="hidden" onChange={async (e) => {
                 const file = e.target.files[0];
@@ -87,10 +85,10 @@ export default function Settings() {
                 const formData = new FormData();
                 formData.append('file', file);
                 try {
-                  await api.post('/api/config/upload-favicon', formData, {headers:{'Content-Type':'multipart/form-data'}});
-                  alert('Favicon updated! Refresh to see it in the browser tab.');
-                  window.location.reload();
-                } catch(err) { alert('Error uploading favicon'); }
+                  const res = await api.post('/api/config/upload-favicon', formData, {headers:{'Content-Type':'multipart/form-data'}});
+                  setConfig(c => ({...c, favicon_data: res.data.favicon_data}));
+                  toast.success('Favicon updated!');
+                } catch(err) { toast.error(err.response?.data?.detail || 'Error uploading favicon'); }
               }} />
               <label htmlFor="favicon-upload" className="cursor-pointer px-4 py-2 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 rounded-lg text-sm border border-blue-500/20">
                 📁 Upload Favicon
@@ -142,25 +140,25 @@ export default function Settings() {
       </div>
       <div className="glass rounded-xl p-5 space-y-4">
         <h4 className="text-white font-medium border-b border-dark-700 pb-2">Currency Settings (Admin Only)</h4>
-        <p className="text-dark-400 text-xs">All values display in AED by default. Toggle to show INR equivalent for executives.</p>
+        <p className="text-dark-400 text-xs">All values display in USD by default. Toggle to show INR equivalent for executives.</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-sm text-dark-300 mb-1">Display Currency</label>
-            <select value={config?.currency || 'AED'} onChange={e => setConfig({...config, currency: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm">
-              <option value="AED">AED (Default)</option>
+            <select value={config?.currency || 'USD'} onChange={e => setConfig({...config, currency: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm">
+              <option value="USD">USD (Default)</option>
               <option value="INR">INR (Show Rupees)</option>
             </select>
           </div>
           <div>
-            <label className="block text-sm text-dark-300 mb-1">AED to INR Rate</label>
+            <label className="block text-sm text-dark-300 mb-1">USD to INR Rate</label>
             <div className="flex gap-2">
-              <input type="number" value={config?.aed_to_inr_rate || 22.5} onChange={e => setConfig({...config, aed_to_inr_rate: parseFloat(e.target.value) || 22.5})} className="flex-1 px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" />
+              <input type="number" value={config?.usd_to_inr_rate || 83.0} onChange={e => setConfig({...config, usd_to_inr_rate: parseFloat(e.target.value) || 83.0})} className="flex-1 px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" />
               <button onClick={async () => {
                 try {
                   const res = await (await import('../utils/api')).default.get('/api/config/exchange-rate');
-                  setConfig(c => ({...c, aed_to_inr_rate: res.data.aed_to_inr_rate}));
-                  alert('Rate updated: 1 AED = ' + res.data.aed_to_inr_rate.toFixed(2) + ' INR');
-                } catch(e) { alert('Failed to fetch live rate'); }
+                  setConfig(c => ({...c, usd_to_inr_rate: res.data.usd_to_inr_rate}));
+                  toast.success('Rate updated: 1 USD = ' + res.data.usd_to_inr_rate.toFixed(2) + ' INR');
+                } catch(e) { toast.error('Failed to fetch live rate'); }
               }} className="px-3 py-2 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 rounded-lg text-sm whitespace-nowrap">🔄 Fetch Live Rate</button>
             </div>
           </div>

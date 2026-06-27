@@ -1,0 +1,450 @@
+{
+  "info": {
+    "name": "Propella CRM v2",
+    "_postman_id": "propella-crm-v2",
+    "description": "Multi-tenant CRM — all endpoints for superadmin, org admin, and org users.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8000" },
+    { "key": "token",    "value": "" },
+    { "key": "org_id",   "value": "" },
+    { "key": "user_id",  "value": "" },
+    { "key": "lead_id",  "value": "" },
+    { "key": "invite_id","value": "" },
+    { "key": "invite_token","value": "" }
+  ],
+  "item": [
+
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "var r = pm.response.json();",
+            "if (r.token) pm.collectionVariables.set('token', r.token);",
+            "if (r.user && r.user.id) pm.collectionVariables.set('user_id', r.user.id);"
+          ], "type": "text/javascript" }}],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/auth/login",
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"Propella@123\"\n}" }
+          }
+        },
+        {
+          "name": "Get Me",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/auth/me"
+          }
+        },
+        {
+          "name": "Update Profile",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/auth/profile",
+            "body": { "mode": "raw", "raw": "{\n  \"full_name\": \"Jane Smith\",\n  \"phone\": \"+1234567890\"\n}" }
+          }
+        },
+        {
+          "name": "Change Password",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/auth/profile/password",
+            "body": { "mode": "raw", "raw": "{\n  \"current_password\": \"Propella@123\",\n  \"new_password\": \"NewPass@456\"\n}" }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "Superadmin — Orgs",
+      "item": [
+        {
+          "name": "Create Org + Send Invite",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "var r = pm.response.json();",
+            "if (r.org_id) pm.collectionVariables.set('org_id', r.org_id);"
+          ], "type": "text/javascript" }}],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/superadmin/orgs",
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Acme Realty\",\n  \"billing_email\": \"billing@acme.com\",\n  \"admin_email\": \"admin@acme.com\",\n  \"plan\": \"basic\",\n  \"max_users\": 20\n}" }
+          }
+        },
+        {
+          "name": "List Orgs",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/superadmin/orgs"
+          }
+        },
+        {
+          "name": "Get Org",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/superadmin/orgs/{{org_id}}"
+          }
+        },
+        {
+          "name": "Update Org",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/superadmin/orgs/{{org_id}}",
+            "body": { "mode": "raw", "raw": "{\n  \"max_users\": 50,\n  \"plan\": \"pro\"\n}" }
+          }
+        },
+        {
+          "name": "Resend Invite",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/superadmin/orgs/{{org_id}}/resend-invite"
+          }
+        },
+        {
+          "name": "List Org Users (audit)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/superadmin/orgs/{{org_id}}/users"
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "Invite / Onboarding",
+      "item": [
+        {
+          "name": "Validate Invite Token",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "var r = pm.response.json();",
+            "if (r.invitation_id) pm.collectionVariables.set('invite_id', r.invitation_id);"
+          ], "type": "text/javascript" }}],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/invite/validate?token={{invite_token}}&id={{invite_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","invite","validate"],
+              "query": [
+                { "key": "token", "value": "{{invite_token}}" },
+                { "key": "id",    "value": "{{invite_id}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Complete Invite (Onboarding)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "var r = pm.response.json();",
+            "if (r.token) pm.collectionVariables.set('token', r.token);"
+          ], "type": "text/javascript" }}],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/invite/complete",
+            "body": { "mode": "raw", "raw": "{\n  \"invitation_id\": \"{{invite_id}}\",\n  \"token\": \"{{invite_token}}\",\n  \"full_name\": \"Jane Admin\",\n  \"password\": \"Propella@123\"\n}" }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Create User",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "var r = pm.response.json();",
+            "if (r.id) pm.collectionVariables.set('user_id', r.id);"
+          ], "type": "text/javascript" }}],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/users",
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"exec@acme.com\",\n  \"full_name\": \"John Executive\",\n  \"phone\": \"+971500000000\",\n  \"role\": \"executive\",\n  \"reports_to\": null\n}" }
+          }
+        },
+        {
+          "name": "List Users",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/users"
+          }
+        },
+        {
+          "name": "Get User",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/users/{{user_id}}"
+          }
+        },
+        {
+          "name": "Update User",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/users/{{user_id}}",
+            "body": { "mode": "raw", "raw": "{\n  \"full_name\": \"John Smith\",\n  \"phone\": \"+971500000001\"\n}" }
+          }
+        },
+        {
+          "name": "Update Permissions",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/users/{{user_id}}/permissions",
+            "body": { "mode": "raw", "raw": "{\n  \"permissions\": [\"bulk_upload_leads\", \"view_lead_groups\"]\n}" }
+          }
+        },
+        {
+          "name": "Deactivate User",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/users/{{user_id}}/deactivate"
+          }
+        },
+        {
+          "name": "Activate User",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/users/{{user_id}}/activate"
+          }
+        },
+        {
+          "name": "Reset Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/users/{{user_id}}/reset-password"
+          }
+        },
+        {
+          "name": "Get Permission Defaults",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/users/permissions/defaults"
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "Leads",
+      "item": [
+        {
+          "name": "Create Lead",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "var r = pm.response.json();",
+            "if (r.id) pm.collectionVariables.set('lead_id', r.id);"
+          ], "type": "text/javascript" }}],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/leads",
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Ali Hassan\",\n  \"phone\": \"+971501234567\",\n  \"email\": \"ali@example.com\",\n  \"source\": \"referral\",\n  \"status\": \"new\",\n  \"budget\": 500000,\n  \"occupation\": \"Engineer\",\n  \"description\": \"Looking for 2BHK in Downtown\"\n}" }
+          }
+        },
+        {
+          "name": "List Leads",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/leads",
+              "host": ["{{base_url}}"],
+              "path": ["api","leads"],
+              "query": [
+                { "key": "status",      "value": "", "disabled": true },
+                { "key": "assigned_to", "value": "", "disabled": true },
+                { "key": "search",      "value": "", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Lead",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/leads/{{lead_id}}"
+          }
+        },
+        {
+          "name": "Update Lead",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/leads/{{lead_id}}",
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"contacted\",\n  \"budget\": 750000\n}" }
+          }
+        },
+        {
+          "name": "Delete Lead (soft)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/leads/{{lead_id}}"
+          }
+        },
+        {
+          "name": "Add Activity Log",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/leads/{{lead_id}}/activity",
+            "body": { "mode": "raw", "raw": "{\n  \"notes\": \"Called the client, interested. Follow up next week.\"\n}" }
+          }
+        },
+        {
+          "name": "Assign Leads",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/leads/assign",
+            "body": { "mode": "raw", "raw": "{\n  \"lead_ids\": [\"{{lead_id}}\"],\n  \"user_ids\": [\"{{user_id}}\"],\n  \"mode\": \"selective\"\n}" }
+          }
+        },
+        {
+          "name": "Bulk Upload (CSV)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/leads/upload",
+            "body": {
+              "mode": "formdata",
+              "formdata": [{ "key": "file", "type": "file", "src": "" }]
+            }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "HR",
+      "item": [
+        {
+          "name": "Generate Payroll",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/hr/payroll/generate",
+            "body": { "mode": "raw", "raw": "{\n  \"month\": 6,\n  \"year\": 2026\n}" }
+          }
+        },
+        {
+          "name": "List Payroll",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/hr/payroll?month=6&year=2026",
+              "host": ["{{base_url}}"],
+              "path": ["api","hr","payroll"],
+              "query": [
+                { "key": "month", "value": "6" },
+                { "key": "year",  "value": "2026" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Attendance",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/hr/attendance?month=2026-06",
+              "host": ["{{base_url}}"],
+              "path": ["api","hr","attendance"],
+              "query": [{ "key": "month", "value": "2026-06" }]
+            }
+          }
+        },
+        {
+          "name": "Get Activity Logs",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/hr/activity"
+          }
+        },
+        {
+          "name": "Ping Location",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/hr/location",
+            "body": { "mode": "raw", "raw": "{\n  \"lat\": 25.204849,\n  \"lng\": 55.270783,\n  \"accuracy\": 10.5\n}" }
+          }
+        },
+        {
+          "name": "Get Location",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/hr/location"
+          }
+        },
+        {
+          "name": "Create Incentive",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/hr/incentives",
+            "body": { "mode": "raw", "raw": "{\n  \"user_id\": \"{{user_id}}\",\n  \"amount\": 500,\n  \"reason\": \"Top performer Q2\"\n}" }
+          }
+        },
+        {
+          "name": "List Incentives",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{base_url}}/api/hr/incentives"
+          }
+        },
+        {
+          "name": "Approve Incentive",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/hr/incentives/INCENTIVE_ID/approve",
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"approved\"\n}" }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/health"
+          }
+        }
+      ]
+    }
+
+  ]
+}

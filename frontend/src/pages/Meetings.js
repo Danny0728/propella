@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import api from '../utils/api';
 import { Plus, Calendar, Check, X as XIcon, Clock, AlertTriangle } from 'lucide-react';
 
@@ -12,6 +13,7 @@ const STATUS_COLORS = {
 
 export default function Meetings() {
   const { user } = useAuth();
+  const toast = useToast();
   const isAdmin = user?.role === 'admin' || user?.role === 'manager';
   const [meetings, setMeetings] = useState([]);
   const [leads, setLeads] = useState([]);
@@ -46,12 +48,12 @@ export default function Meetings() {
     try {
       await api.post('/api/meetings', form);
       setShowForm(false); setForm({ lead_id: '', property_id: '', meeting_date: '', notes: '', status: 'scheduled' }); load();
-    } catch (err) { alert(err.response?.data?.detail || 'Error'); }
+    } catch (err) { toast.error(err.response?.data?.detail || 'Error'); }
   };
 
   const updateStatus = async (id, status) => {
     try { await api.put(`/api/meetings/${id}`, { status }); load(); }
-    catch (err) { alert('Error updating meeting'); }
+    catch (err) { toast.error('Error updating meeting'); }
   };
 
   return (
@@ -105,7 +107,7 @@ export default function Meetings() {
             </div>
             <form onSubmit={handleSubmit} className="p-5 space-y-4">
               <div><label className="block text-sm text-dark-300 mb-1">Lead *</label><select value={form.lead_id} onChange={e => setForm({...form, lead_id: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Lead</option>{leads.map(l => <option key={l.id} value={l.id}>{l.name} {l.phone ? `(${l.phone})` : ''}</option>)}</select></div>
-              <div><label className="block text-sm text-dark-300 mb-1">Property</label><select value={form.property_id} onChange={e => setForm({...form, property_id: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Property</option>{properties.filter(p => p.status === 'available').map(p => <option key={p.id} value={p.id}>{p.name} - AED {p.value?.toLocaleString()}</option>)}</select></div>
+              <div><label className="block text-sm text-dark-300 mb-1">Property</label><select value={form.property_id} onChange={e => setForm({...form, property_id: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Property</option>{properties.filter(p => p.status === 'available').map(p => <option key={p.id} value={p.id}>{p.name} - ${p.value?.toLocaleString()}</option>)}</select></div>
               <div><label className="block text-sm text-dark-300 mb-1">Date *</label><input type="date" value={form.meeting_date} onChange={e => setForm({...form, meeting_date: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
               <div><label className="block text-sm text-dark-300 mb-1">Notes</label><textarea value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm resize-none h-16" /></div>
               <div className="flex gap-3"><button type="button" onClick={() => setShowForm(false)} className="flex-1 py-2.5 bg-dark-800 text-dark-300 rounded-lg text-sm">Cancel</button><button type="submit" className="flex-1 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 rounded-lg text-sm font-medium">Create Meeting</button></div>

@@ -1,105 +1,114 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { can, HIERARCHY_ROLES, FUNCTIONAL_ROLES } from '../utils/roles';
 import api from '../utils/api';
 import {
-  Shield, Phone, Trash2, Plus, X, PhoneCall,
-  Mic, Users, Activity, Clock, BarChart3, RefreshCw
+  Shield, Plus, X, RefreshCw, UserCheck, UserX,
+  Key, Edit2, Users, ChevronDown, ChevronUp, Copy, Check,
 } from 'lucide-react';
+
+const ROLE_BADGE = {
+  admin:     'bg-red-500/20 text-red-400',
+  director:  'bg-purple-500/20 text-purple-400',
+  sales_lead:'bg-blue-500/20 text-blue-400',
+  manager:   'bg-cyan-500/20 text-cyan-400',
+  executive: 'bg-green-500/20 text-green-400',
+  hr:        'bg-yellow-500/20 text-yellow-400',
+  marketing: 'bg-pink-500/20 text-pink-400',
+  it:        'bg-gray-500/20 text-gray-400',
+};
+
+const PERMISSION_GROUPS = [
+  {
+    label: 'Leads',
+    keys: ['view_own_leads', 'add_lead', 'view_team_leads', 'assign_leads', 'bulk_upload_leads'],
+  },
+  {
+    label: 'Calls & Meetings',
+    keys: ['log_call', 'add_meeting', 'view_own_calls', 'view_own_meetings', 'view_team_calls', 'view_team_meetings'],
+  },
+  {
+    label: 'CRM',
+    keys: ['view_deals', 'manage_deals', 'view_properties', 'manage_properties'],
+  },
+  {
+    label: 'Reporting',
+    keys: ['view_reports', 'view_revenue_dashboard', 'view_audit_logs'],
+  },
+  {
+    label: 'Payroll & HR',
+    keys: ['view_own_payroll', 'view_team_payroll', 'view_payroll', 'manage_payroll',
+           'view_attendance', 'view_activity', 'view_location',
+           'manage_incentives', 'approve_incentives', 'onboard_users'],
+  },
+  {
+    label: 'Admin',
+    keys: ['manage_users', 'manage_config'],
+  },
+];
+
+const PERM_LABEL = {
+  view_own_leads: 'View Own Leads', add_lead: 'Add Lead',
+  view_team_leads: 'View Team Leads', assign_leads: 'Assign Leads',
+  bulk_upload_leads: 'Bulk Upload Leads', log_call: 'Log Call',
+  add_meeting: 'Add Meeting', view_own_calls: 'View Own Calls',
+  view_own_meetings: 'View Own Meetings', view_team_calls: 'View Team Calls',
+  view_team_meetings: 'View Team Meetings', view_deals: 'View Deals',
+  manage_deals: 'Manage Deals', view_properties: 'View Properties',
+  manage_properties: 'Manage Properties', view_reports: 'View Reports',
+  view_revenue_dashboard: 'Revenue Dashboard', view_audit_logs: 'Audit Logs',
+  view_own_payroll: 'View Own Payroll', view_team_payroll: 'View Team Payroll',
+  view_payroll: 'View Payroll', manage_payroll: 'Manage Payroll',
+  view_attendance: 'View Attendance', view_activity: 'View Activity',
+  view_location: 'View Location', manage_incentives: 'Manage Incentives',
+  approve_incentives: 'Approve Incentives', onboard_users: 'Onboard Users',
+  manage_users: 'Manage Users', manage_config: 'Manage Config',
+};
+
+const EMPTY_FORM = {
+  email: '', full_name: '', phone: '', role: 'executive',
+  reports_to: '', joining_date: '',
+};
 
 export default function AdminPanel() {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState('overview');
-  const [dashboard, setDashboard] = useState(null);
-  const [twilioNumbers, setTwilioNumbers] = useState([]);
-  const [recordings, setRecordings] = useState([]);
-  const [agents, setAgents] = useState([]);
+  const toast = useToast();
+
+  const [usersList, setUsersList] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showNumberForm, setShowNumberForm] = useState(false);
-  const [numberForm, setNumberForm] = useState({ phone_number: '', friendly_name: '' });
+  const [roleDefaults, setRoleDefaults] = useState({});
 
-  useEffect(() => {
-    loadAll();
-  }, []);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [editTarget, setEditTarget] = useState(null);      // user object to edit
+  const [permTarget, setPermTarget] = useState(null);      // user object for permissions
+  const [resetTarget, setResetTarget] = useState(null);    // user object for password reset
+  const [createdInfo, setCreatedInfo] = useState(null);    // { user, temp_password }
 
-  const loadAll = async () => {
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [permChecked, setPermChecked] = useState({});
+  const [submitting, setSubmitting] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const loadUsers = useCallback(async () => {
+    setLoading(true);
     try {
-      const [dashRes, numRes, recRes, agentRes] = await Promise.all([
-        api.get('/api/admin/dashboard'),
-        api.get('/api/admin/twilio-numbers'),
-        api.get('/api/admin/recordings'),
-        api.get('/api/agents')
+      const [usersRes, defaultsRes] = await Promise.all([
+        api.get('/api/users'),
+        api.get('/api/users/permissions/defaults'),
       ]);
-      setDashboard(dashRes.data);
-      setTwilioNumbers(numRes.data.numbers);
-      setRecordings(recRes.data.recordings);
-      setAgents(agentRes.data.agents);
-    } catch (err) {
-      console.error('Error loading admin data:', err);
+      setUsersList(usersRes.data);
+      setRoleDefaults(defaultsRes.data);
+    } catch {
+      toast.error('Failed to load users');
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
-  const handleAddNumber = async (e) => {
-    e.preventDefault();
-    try {
-      await api.post('/api/admin/twilio-numbers', numberForm);
-      setShowNumberForm(false);
-      setNumberForm({ phone_number: '', friendly_name: '' });
-      loadAll();
-    } catch (err) {
-      alert(err.response?.data?.detail || 'Error adding number');
-    }
-  };
+  useEffect(() => { loadUsers(); }, [loadUsers]);
 
-  const handleDeleteNumber = async (id) => {
-    if (!window.confirm('Remove this Twilio number?')) return;
-    try {
-      await api.delete(`/api/admin/twilio-numbers/${id}`);
-      loadAll();
-    } catch (err) {
-      alert('Error removing number');
-    }
-  };
-
-  const handleAssignNumber = async (agentId, numberId) => {
-    try {
-      await api.put(`/api/admin/agents/${agentId}/twilio-number`, {
-        twilio_number_id: numberId || null
-      });
-      loadAll();
-    } catch (err) {
-      alert('Error assigning number');
-    }
-  };
-
-  const handleDeleteRecording = async (recordingSid) => {
-    if (!window.confirm('Delete this recording permanently?')) return;
-    try {
-      await api.delete(`/api/admin/recordings/${recordingSid}`);
-      loadAll();
-    } catch (err) {
-      alert(err.response?.data?.detail || 'Error deleting recording');
-    }
-  };
-
-  const handleAgentTypeChange = async (agentId, newRole) => {
-    try {
-      await api.put(`/api/admin/agents/${agentId}/type`, { role: newRole });
-      loadAll();
-    } catch (err) {
-      alert('Error updating agent type');
-    }
-  };
-
-  const formatDuration = (seconds) => {
-    if (!seconds) return '0s';
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return m > 0 ? `${m}m ${s}s` : `${s}s`;
-  };
-
-  if (user?.role !== 'admin') {
+  if (!can.manageUsers(user)) {
     return (
       <div className="glass rounded-xl p-8 text-center">
         <Shield className="w-12 h-12 text-dark-500 mx-auto mb-3" />
@@ -108,280 +117,484 @@ export default function AdminPanel() {
     );
   }
 
+  // ── Add / Edit helpers ──────────────────────────────────────────────────────
+
+  function openAdd() {
+    setForm(EMPTY_FORM);
+    setShowAddModal(true);
+  }
+
+  function openEdit(u) {
+    setForm({
+      email: u.email,
+      full_name: u.full_name,
+      phone: u.phone || '',
+      role: u.role,
+      reports_to: u.reports_to || '',
+      joining_date: u.joining_date || '',
+    });
+    setEditTarget(u);
+  }
+
+  async function handleAdd(e) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const payload = { ...form, reports_to: form.reports_to || null };
+      const res = await api.post('/api/users', payload);
+      setCreatedInfo({ user: res.data, temp_password: res.data.temp_password });
+      setShowAddModal(false);
+      setForm(EMPTY_FORM);
+      loadUsers();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to create user');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleEdit(e) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const payload = { ...form, reports_to: form.reports_to || null };
+      await api.put(`/api/users/${editTarget.id}`, payload);
+      toast.success('User updated');
+      setEditTarget(null);
+      loadUsers();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to update user');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  // ── Permissions helpers ─────────────────────────────────────────────────────
+
+  function openPermissions(u) {
+    const checked = {};
+    (u.permissions || []).forEach(p => { checked[p] = true; });
+    setPermChecked(checked);
+    setPermTarget(u);
+  }
+
+  async function handleSavePermissions() {
+    setSubmitting(true);
+    try {
+      const perms = Object.keys(permChecked).filter(k => permChecked[k]);
+      const res = await api.put(`/api/users/${permTarget.id}/permissions`, { permissions: perms });
+      toast.success('Permissions updated');
+      setPermTarget(null);
+      loadUsers();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to update permissions');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  // ── Status / password helpers ───────────────────────────────────────────────
+
+  async function toggleActive(u) {
+    const action = u.is_active ? 'deactivate' : 'activate';
+    try {
+      await api.post(`/api/users/${u.id}/${action}`);
+      toast.success(`User ${action}d`);
+      loadUsers();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || `Failed to ${action} user`);
+    }
+  }
+
+  async function handleResetPassword() {
+    setSubmitting(true);
+    try {
+      const res = await api.post(`/api/users/${resetTarget.id}/reset-password`);
+      setCreatedInfo({ user: resetTarget, temp_password: res.data.temp_password });
+      setResetTarget(null);
+      toast.success('Password reset');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to reset password');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function copyPassword(pw) {
+    navigator.clipboard.writeText(pw).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  const otherUsers = usersList.filter(u => editTarget ? u.id !== editTarget.id : true);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500"></div>
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500" />
       </div>
     );
   }
 
-  const tabs = [
-    { id: 'overview', label: 'Overview', icon: BarChart3 },
-    { id: 'agents', label: 'Agent Mgmt', icon: Users },
-    { id: 'numbers', label: 'Twilio Numbers', icon: Phone },
-    { id: 'recordings', label: 'Recordings', icon: Mic },
-  ];
-
   return (
     <div className="space-y-4">
+      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-xl font-bold text-white">Admin Panel</h3>
-          <p className="text-dark-400 text-sm">Manage agents, numbers, and recordings</p>
+          <h3 className="text-xl font-bold text-white">User Management</h3>
+          <p className="text-dark-400 text-sm">{usersList.length} member{usersList.length !== 1 ? 's' : ''} in your organisation</p>
         </div>
-        <button onClick={loadAll} className="p-2 text-dark-400 hover:text-white rounded-lg hover:bg-dark-800">
-          <RefreshCw className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex gap-1 bg-dark-900 p-1 rounded-lg overflow-x-auto">
-        {tabs.map(tab => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
-              activeTab === tab.id
-                ? 'bg-primary-500/10 text-primary-400'
-                : 'text-dark-400 hover:text-white'
-            }`}
-          >
-            <tab.icon className="w-4 h-4" />
-            {tab.label}
+        <div className="flex gap-2">
+          <button onClick={loadUsers} className="p-2 text-dark-400 hover:text-white rounded-lg hover:bg-dark-800">
+            <RefreshCw className="w-5 h-5" />
           </button>
-        ))}
+          <button
+            onClick={openAdd}
+            className="flex items-center gap-2 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-dark-900 font-medium rounded-lg text-sm"
+          >
+            <Plus className="w-4 h-4" /> Add User
+          </button>
+        </div>
       </div>
 
-      {/* Overview Tab */}
-      {activeTab === 'overview' && dashboard && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <MiniStat label="VoIP Agents" value={dashboard.summary.voip_agents} />
-            <MiniStat label="Normal Agents" value={dashboard.summary.normal_agents} />
-            <MiniStat label="Total Leads" value={dashboard.summary.total_leads} />
-            <MiniStat label="VoIP Calls" value={dashboard.summary.total_voip_calls} />
-            <MiniStat label="Manual Calls" value={dashboard.summary.total_manual_calls} />
+      {/* Users Table */}
+      <div className="glass rounded-xl overflow-hidden">
+        {usersList.length === 0 ? (
+          <div className="p-10 text-center">
+            <Users className="w-10 h-10 text-dark-500 mx-auto mb-2" />
+            <p className="text-dark-400">No users yet. Add your first team member.</p>
           </div>
-
-          {/* Agent Performance Table */}
-          <div className="glass rounded-xl overflow-hidden">
-            <div className="p-4 border-b border-dark-700">
-              <h4 className="text-white font-medium">Agent Performance</h4>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-dark-700">
-                    <th className="text-left py-3 px-4 text-dark-400 font-medium">Agent</th>
-                    <th className="text-left py-3 px-4 text-dark-400 font-medium">Type</th>
-                    <th className="text-left py-3 px-4 text-dark-400 font-medium">Twilio #</th>
-                    <th className="text-right py-3 px-4 text-dark-400 font-medium">Calls</th>
-                    <th className="text-right py-3 px-4 text-dark-400 font-medium">Talk Time</th>
-                    <th className="text-right py-3 px-4 text-dark-400 font-medium">Active Today</th>
-                    <th className="text-right py-3 px-4 text-dark-400 font-medium">Leads</th>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-dark-700">
+                  <th className="text-left py-3 px-4 text-dark-400 font-medium">Name</th>
+                  <th className="text-left py-3 px-4 text-dark-400 font-medium">Email</th>
+                  <th className="text-left py-3 px-4 text-dark-400 font-medium">Role</th>
+                  <th className="text-left py-3 px-4 text-dark-400 font-medium">Status</th>
+                  <th className="text-left py-3 px-4 text-dark-400 font-medium">Joined</th>
+                  <th className="text-right py-3 px-4 text-dark-400 font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usersList.map(u => (
+                  <tr key={u.id} className="border-b border-dark-800 hover:bg-dark-800/30">
+                    <td className="py-3 px-4">
+                      <p className="text-white font-medium">{u.full_name}</p>
+                      {u.phone && <p className="text-dark-500 text-xs">{u.phone}</p>}
+                    </td>
+                    <td className="py-3 px-4 text-dark-300">{u.email}</td>
+                    <td className="py-3 px-4">
+                      <span className={`px-2 py-0.5 rounded text-xs font-medium ${ROLE_BADGE[u.role] || 'bg-dark-600 text-dark-300'}`}>
+                        {u.role}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className={`px-2 py-0.5 rounded text-xs ${u.is_active ? 'bg-green-500/10 text-green-400' : 'bg-red-500/10 text-red-400'}`}>
+                        {u.is_active ? 'Active' : 'Inactive'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-dark-400 text-xs">{u.joining_date || '—'}</td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center justify-end gap-1">
+                        <ActionBtn icon={<Edit2 className="w-3.5 h-3.5" />} label="Edit" onClick={() => openEdit(u)} />
+                        <ActionBtn icon={<Shield className="w-3.5 h-3.5" />} label="Permissions" onClick={() => openPermissions(u)} />
+                        <ActionBtn icon={<Key className="w-3.5 h-3.5" />} label="Reset Password" onClick={() => setResetTarget(u)} />
+                        {u.is_active
+                          ? <ActionBtn icon={<UserX className="w-3.5 h-3.5" />} label="Deactivate" danger onClick={() => toggleActive(u)} />
+                          : <ActionBtn icon={<UserCheck className="w-3.5 h-3.5" />} label="Activate" onClick={() => toggleActive(u)} />
+                        }
+                      </div>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {dashboard.agent_stats.map(agent => (
-                    <tr key={agent.id} className="border-b border-dark-800 hover:bg-dark-800/30">
-                      <td className="py-3 px-4 text-white">{agent.name}</td>
-                      <td className="py-3 px-4">
-                        <span className={`px-2 py-0.5 rounded text-xs ${
-                          agent.agent_type === 'voip_agent' ? 'bg-green-500/10 text-green-400' : 'bg-dark-600 text-dark-400'
-                        }`}>{agent.agent_type === 'voip_agent' ? '📞 VoIP' : '📱 Normal'}</span>
-                      </td>
-                      <td className="py-3 px-4 text-dark-300 text-xs">{agent.twilio_number || '-'}</td>
-                      <td className="py-3 px-4 text-right text-white">{agent.voip_calls + agent.manual_calls}</td>
-                      <td className="py-3 px-4 text-right text-white">{formatDuration(agent.total_talk_time_seconds)}</td>
-                      <td className="py-3 px-4 text-right text-white">{agent.active_minutes_today}m</td>
-                      <td className="py-3 px-4 text-right text-white">{agent.assigned_leads}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
+        )}
+      </div>
+
+      {/* ── Add User Modal ───────────────────────────────────────────────────── */}
+      {showAddModal && (
+        <Modal title="Add User" onClose={() => setShowAddModal(false)}>
+          <UserForm
+            form={form} setForm={setForm}
+            allUsers={usersList} onSubmit={handleAdd}
+            submitting={submitting} submitLabel="Create User"
+            onCancel={() => setShowAddModal(false)}
+          />
+        </Modal>
       )}
 
-      {/* Agents Management Tab */}
-      {activeTab === 'agents' && (
-        <div className="space-y-3">
-          {agents.map(agent => (
-            <div key={agent.id} className="glass rounded-xl p-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-white font-medium">{agent.name}</h4>
-                  <p className="text-dark-400 text-xs">@{agent.username} &bull; {agent.phone || 'No phone'}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={agent.role}
-                    onChange={(e) => handleAgentTypeChange(agent.id, e.target.value)}
-                    className="px-3 py-1.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-xs"
-                  >
-                    <option value="voip_agent">VoIP Agent</option>
-                    <option value="normal_agent">Normal Agent</option>
-                  </select>
-                  {agent.role === 'voip_agent' && (
-                    <select
-                      value={twilioNumbers.find(n => n.phone_number === agent.twilio_number)?.id || ''}
-                      onChange={(e) => handleAssignNumber(agent.id, e.target.value)}
-                      className="px-3 py-1.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-xs"
-                    >
-                      <option value="">No Twilio Number</option>
-                      {twilioNumbers.map(num => (
-                        <option key={num.id} value={num.id}>
-                          {num.phone_number} {num.friendly_name ? `(${num.friendly_name})` : ''}
-                          {num.assigned_agent_id && num.assigned_agent_id !== agent.id ? ' (assigned)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
+      {/* ── Edit User Modal ──────────────────────────────────────────────────── */}
+      {editTarget && (
+        <Modal title={`Edit — ${editTarget.full_name}`} onClose={() => setEditTarget(null)}>
+          <UserForm
+            form={form} setForm={setForm}
+            allUsers={otherUsers} onSubmit={handleEdit}
+            submitting={submitting} submitLabel="Save Changes"
+            onCancel={() => setEditTarget(null)}
+            disableEmail
+          />
+        </Modal>
+      )}
+
+      {/* ── Permissions Modal ────────────────────────────────────────────────── */}
+      {permTarget && (
+        <Modal title={`Permissions — ${permTarget.full_name}`} onClose={() => setPermTarget(null)} wide>
+          <PermissionsEditor
+            checked={permChecked} setChecked={setPermChecked}
+            roleDefaults={roleDefaults[permTarget.role] || []}
+            onSave={handleSavePermissions} onCancel={() => setPermTarget(null)}
+            submitting={submitting}
+          />
+        </Modal>
+      )}
+
+      {/* ── Reset Password Confirm ───────────────────────────────────────────── */}
+      {resetTarget && (
+        <Modal title="Reset Password" onClose={() => setResetTarget(null)}>
+          <div className="space-y-4">
+            <p className="text-dark-300 text-sm">
+              Reset password for <span className="text-white font-medium">{resetTarget.full_name}</span>?
+              A temporary password will be generated.
+            </p>
+            <div className="flex gap-3">
+              <button onClick={() => setResetTarget(null)}
+                className="flex-1 py-2.5 bg-dark-800 text-dark-300 hover:text-white rounded-lg text-sm font-medium">
+                Cancel
+              </button>
+              <button onClick={handleResetPassword} disabled={submitting}
+                className="flex-1 py-2.5 bg-yellow-500 hover:bg-yellow-600 text-dark-900 rounded-lg text-sm font-medium disabled:opacity-50">
+                {submitting ? 'Resetting…' : 'Reset Password'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── Created / Reset Success ──────────────────────────────────────────── */}
+      {createdInfo && (
+        <Modal title="Temporary Password" onClose={() => { setCreatedInfo(null); setCopied(false); }}>
+          <div className="space-y-4">
+            <p className="text-dark-300 text-sm">
+              Share these credentials with <span className="text-white font-medium">{createdInfo.user.full_name || createdInfo.user.email}</span>.
+              They should change their password after first login.
+            </p>
+            <div className="bg-dark-800 rounded-lg p-4 space-y-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-dark-400">Email</span>
+                <span className="text-white">{createdInfo.user.email}</span>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Twilio Numbers Tab */}
-      {activeTab === 'numbers' && (
-        <div className="space-y-3">
-          <div className="flex justify-end">
-            <button
-              onClick={() => setShowNumberForm(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-dark-900 font-medium rounded-lg text-sm"
-            >
-              <Plus className="w-4 h-4" /> Add Number
-            </button>
-          </div>
-          {twilioNumbers.length === 0 ? (
-            <div className="glass rounded-xl p-8 text-center">
-              <Phone className="w-10 h-10 text-dark-500 mx-auto mb-2" />
-              <p className="text-dark-400">No Twilio numbers in pool</p>
-              <p className="text-dark-500 text-xs mt-1">Add numbers purchased from Twilio console</p>
-            </div>
-          ) : (
-            twilioNumbers.map(num => (
-              <div key={num.id} className="glass rounded-xl p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-white font-medium">{num.phone_number}</p>
-                    <p className="text-dark-400 text-xs">
-                      {num.friendly_name || 'No name'} &bull;
-                      {num.assigned_agent_id
-                        ? ` Assigned to: ${agents.find(a => a.id === num.assigned_agent_id)?.name || 'Unknown'}`
-                        : ' Unassigned (Pool)'}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => handleDeleteNumber(num.id)}
-                    className="p-2 text-red-400 hover:bg-red-500/10 rounded-lg"
-                  >
-                    <Trash2 className="w-4 h-4" />
+              <div className="flex justify-between items-center text-sm">
+                <span className="text-dark-400">Temp Password</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-primary-400 font-mono">{createdInfo.temp_password}</span>
+                  <button onClick={() => copyPassword(createdInfo.temp_password)}
+                    className="p-1 text-dark-400 hover:text-white rounded">
+                    {copied ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {/* Recordings Tab */}
-      {activeTab === 'recordings' && (
-        <div className="space-y-3">
-          {recordings.length === 0 ? (
-            <div className="glass rounded-xl p-8 text-center">
-              <Mic className="w-10 h-10 text-dark-500 mx-auto mb-2" />
-              <p className="text-dark-400">No recordings yet</p>
             </div>
-          ) : (
-            recordings.map(rec => (
-              <div key={rec.id} className="glass rounded-xl p-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <p className="text-white text-sm">
-                      {rec.direction === 'outbound' ? `To: ${rec.to_number}` : `From: ${rec.from_number}`}
-                    </p>
-                    <p className="text-dark-400 text-xs">
-                      Duration: {formatDuration(rec.duration)} &bull; {new Date(rec.timestamp).toLocaleString()}
-                      &bull; Agent: {rec.agent_id?.substring(0, 8)}...
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {rec.recording_url && (
-                      <a href={rec.recording_sid ? `/api/calls/recording/${rec.recording_sid}` : rec.recording_url} target="_blank" rel="noopener noreferrer"
-                        className="px-3 py-1.5 bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 rounded-lg text-xs">
-                        <Mic className="w-3 h-3 inline mr-1" /> Play
-                      </a>
-                    )}
-                    {rec.recording_sid && (
-                      <button
-                        onClick={() => handleDeleteRecording(rec.recording_sid)}
-                        className="px-3 py-1.5 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg text-xs"
-                      >
-                        <Trash2 className="w-3 h-3 inline mr-1" /> Delete
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {/* Add Number Form */}
-      {showNumberForm && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-dark-900 border border-dark-700 rounded-2xl w-full max-w-md">
-            <div className="flex items-center justify-between p-5 border-b border-dark-700">
-              <h3 className="text-lg font-semibold text-white">Add Twilio Number</h3>
-              <button onClick={() => setShowNumberForm(false)} className="p-1 text-dark-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleAddNumber} className="p-5 space-y-4">
-              <div>
-                <label className="block text-sm text-dark-300 mb-1.5">Phone Number (E.164) *</label>
-                <input type="text" value={numberForm.phone_number}
-                  onChange={(e) => setNumberForm({...numberForm, phone_number: e.target.value})}
-                  placeholder="+15017122661"
-                  className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500"
-                  required />
-              </div>
-              <div>
-                <label className="block text-sm text-dark-300 mb-1.5">Friendly Name</label>
-                <input type="text" value={numberForm.friendly_name}
-                  onChange={(e) => setNumberForm({...numberForm, friendly_name: e.target.value})}
-                  placeholder="Main Line, Sales Line..."
-                  className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500" />
-              </div>
-              <div className="flex gap-3">
-                <button type="button" onClick={() => setShowNumberForm(false)}
-                  className="flex-1 py-2.5 bg-dark-800 text-dark-300 hover:text-white rounded-lg text-sm font-medium">
-                  Cancel
-                </button>
-                <button type="submit"
-                  className="flex-1 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 rounded-lg text-sm font-medium">
-                  Add Number
-                </button>
-              </div>
-            </form>
+            <button
+              onClick={() => { setCreatedInfo(null); setCopied(false); }}
+              className="w-full py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 rounded-lg text-sm font-medium"
+            >
+              Done
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
 }
 
-function MiniStat({ label, value }) {
+// ── Sub-components ─────────────────────────────────────────────────────────────
+
+function ActionBtn({ icon, label, onClick, danger }) {
   return (
-    <div className="glass rounded-xl p-4 text-center">
-      <div className="text-2xl font-bold text-white">{value}</div>
-      <div className="text-xs text-dark-400 mt-1">{label}</div>
+    <button
+      onClick={onClick}
+      title={label}
+      className={`p-1.5 rounded-lg transition-colors ${
+        danger
+          ? 'text-red-400 hover:bg-red-500/10'
+          : 'text-dark-400 hover:text-white hover:bg-dark-700'
+      }`}
+    >
+      {icon}
+    </button>
+  );
+}
+
+function Modal({ title, onClose, children, wide }) {
+  return (
+    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+      <div className={`bg-dark-900 border border-dark-700 rounded-2xl w-full ${wide ? 'max-w-2xl' : 'max-w-md'}`}>
+        <div className="flex items-center justify-between p-5 border-b border-dark-700">
+          <h3 className="text-lg font-semibold text-white">{title}</h3>
+          <button onClick={onClose} className="p-1 text-dark-400 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function UserForm({ form, setForm, allUsers, onSubmit, submitting, submitLabel, onCancel, disableEmail }) {
+  const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }));
+
+  return (
+    <form onSubmit={onSubmit} className="space-y-4">
+      <Field label="Full Name *">
+        <input type="text" value={form.full_name} onChange={set('full_name')} required
+          placeholder="Jane Smith"
+          className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500" />
+      </Field>
+      <Field label="Email *">
+        <input type="email" value={form.email} onChange={set('email')} required
+          disabled={disableEmail}
+          placeholder="jane@company.com"
+          className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500 disabled:opacity-50 disabled:cursor-not-allowed" />
+      </Field>
+      <Field label="Phone">
+        <input type="tel" value={form.phone} onChange={set('phone')}
+          placeholder="+1 555 000 0000"
+          className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500" />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Role *">
+          <select value={form.role} onChange={set('role')} className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500">
+            {[...HIERARCHY_ROLES.filter(r => r !== 'admin'), ...FUNCTIONAL_ROLES].map(r => (
+              <option key={r} value={r}>{r}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Joining Date">
+          <input type="date" value={form.joining_date} onChange={set('joining_date')}
+            className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500" />
+        </Field>
+      </div>
+      <Field label="Reports To">
+        <select value={form.reports_to} onChange={set('reports_to')} className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500">
+          <option value="">— None —</option>
+          {allUsers.map(u => (
+            <option key={u.id} value={u.id}>{u.full_name} ({u.role})</option>
+          ))}
+        </select>
+      </Field>
+      <div className="flex gap-3 pt-1">
+        <button type="button" onClick={onCancel}
+          className="flex-1 py-2.5 bg-dark-800 text-dark-300 hover:text-white rounded-lg text-sm font-medium">
+          Cancel
+        </button>
+        <button type="submit" disabled={submitting}
+          className="flex-1 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 rounded-lg text-sm font-medium disabled:opacity-50">
+          {submitting ? 'Saving…' : submitLabel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <div>
+      <label className="block text-sm text-dark-300 mb-1.5">{label}</label>
+      {children}
+    </div>
+  );
+}
+
+function PermissionsEditor({ checked, setChecked, roleDefaults, onSave, onCancel, submitting }) {
+  const [openGroups, setOpenGroups] = useState(() => PERMISSION_GROUPS.map(g => g.label));
+
+  function toggle(key) {
+    setChecked(prev => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function toggleGroup(keys) {
+    const allOn = keys.every(k => checked[k]);
+    setChecked(prev => {
+      const next = { ...prev };
+      keys.forEach(k => { next[k] = !allOn; });
+      return next;
+    });
+  }
+
+  function toggleGroupOpen(label) {
+    setOpenGroups(prev =>
+      prev.includes(label) ? prev.filter(l => l !== label) : [...prev, label]
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-dark-400 text-xs">
+        Checked permissions are active. <span className="text-primary-400">Blue</span> = role default.
+      </p>
+      <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+        {PERMISSION_GROUPS.map(group => {
+          const isOpen = openGroups.includes(group.label);
+          const groupChecked = group.keys.filter(k => checked[k]).length;
+          return (
+            <div key={group.label} className="border border-dark-700 rounded-lg overflow-hidden">
+              <button
+                type="button"
+                onClick={() => toggleGroupOpen(group.label)}
+                className="w-full flex items-center justify-between px-4 py-2.5 bg-dark-800 hover:bg-dark-700 text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={group.keys.every(k => checked[k])}
+                    onChange={() => toggleGroup(group.keys)}
+                    onClick={e => e.stopPropagation()}
+                    className="rounded border-dark-600"
+                  />
+                  <span className="text-white text-sm font-medium">{group.label}</span>
+                  <span className="text-dark-500 text-xs">{groupChecked}/{group.keys.length}</span>
+                </div>
+                {isOpen ? <ChevronUp className="w-4 h-4 text-dark-400" /> : <ChevronDown className="w-4 h-4 text-dark-400" />}
+              </button>
+              {isOpen && (
+                <div className="grid grid-cols-2 gap-1 p-3 bg-dark-900">
+                  {group.keys.map(key => {
+                    const isDefault = roleDefaults.includes(key);
+                    return (
+                      <label key={key} className="flex items-center gap-2 p-1.5 rounded hover:bg-dark-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={!!checked[key]}
+                          onChange={() => toggle(key)}
+                          className="rounded border-dark-600"
+                        />
+                        <span className={`text-xs ${isDefault ? 'text-primary-400' : 'text-dark-300'}`}>
+                          {PERM_LABEL[key] || key}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex gap-3 pt-1">
+        <button onClick={onCancel}
+          className="flex-1 py-2.5 bg-dark-800 text-dark-300 hover:text-white rounded-lg text-sm font-medium">
+          Cancel
+        </button>
+        <button onClick={onSave} disabled={submitting}
+          className="flex-1 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 rounded-lg text-sm font-medium disabled:opacity-50">
+          {submitting ? 'Saving…' : 'Save Permissions'}
+        </button>
+      </div>
     </div>
   );
 }

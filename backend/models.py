@@ -1,62 +1,124 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, EmailStr, Field
+from typing import Optional, List
 from datetime import datetime
 import uuid
 
-def generate_uuid():
+
+def generate_uuid() -> str:
     return str(uuid.uuid4())
 
-# ---- Auth Models ----
+
+# ---------------------------------------------------------------------------
+# Auth
+# ---------------------------------------------------------------------------
+
 class LoginRequest(BaseModel):
-    username: str
+    email: str
     password: str
 
-class RegisterRequest(BaseModel):
-    username: str
-    password: Optional[str] = None
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+# ---------------------------------------------------------------------------
+# Organizations (superadmin)
+# ---------------------------------------------------------------------------
+
+class OrgCreate(BaseModel):
     name: str
-    email: Optional[str] = ""
-    phone: Optional[str] = ""
-    role: str = "executive"  # admin, manager, hr, executive
+    billing_email: str
+    admin_email: str
+    plan: str = "basic"
+    max_users: int = 20
+
+
+class OrgUpdate(BaseModel):
+    name: Optional[str] = None
+    plan: Optional[str] = None
+    max_users: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+# ---------------------------------------------------------------------------
+# Invitations
+# ---------------------------------------------------------------------------
+
+class InviteCompleteRequest(BaseModel):
+    invitation_id: str
+    token: str
+    full_name: str
+    password: str
+
+
+# ---------------------------------------------------------------------------
+# Users
+# ---------------------------------------------------------------------------
+
+HIERARCHY_ROLES = ["executive", "manager", "sales_lead", "director", "admin"]
+FUNCTIONAL_ROLES = ["hr", "marketing", "it"]
+ALL_ROLES = HIERARCHY_ROLES + FUNCTIONAL_ROLES
+
+
+class UserCreate(BaseModel):
+    email: str
+    full_name: str
+    phone: str = ""
+    role: str = "executive"
+    reports_to: Optional[str] = None
+    joining_date: Optional[str] = None
+
+
+class UserUpdate(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    role: Optional[str] = None
+    reports_to: Optional[str] = None
+    joining_date: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class UserPermissionsUpdate(BaseModel):
+    permissions: List[str]
+
 
 class UserOut(BaseModel):
     id: str
-    username: str
-    name: str
-    email: str = ""
-    phone: str = ""
+    org_id: str
+    email: str
+    full_name: str
+    phone: str
     role: str
-    twilio_number: Optional[str] = None
-    agent_type: Optional[str] = None
-    is_active: bool = True
-    joining_date: Optional[str] = None
-    created_at: str = ""
+    permissions: List[str]
+    reports_to: Optional[str]
+    is_active: bool
+    is_onboarded: bool
+    profile_picture: Optional[str]
+    joining_date: Optional[str]
+    created_at: str
 
-class PasswordResetRequest(BaseModel):
-    new_password: str
 
-class UserUpdateRequest(BaseModel):
-    name: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    role: Optional[str] = None
-    agent_type: Optional[str] = None
-    is_active: Optional[bool] = None
-    joining_date: Optional[str] = None
+# ---------------------------------------------------------------------------
+# Leads
+# ---------------------------------------------------------------------------
 
-# ---- Lead Models ----
+class ActivityLogEntry(BaseModel):
+    notes: str
+
+
 class LeadCreate(BaseModel):
-    name: str
+    name: str = ""
     phone: str = ""
     email: str = ""
     source: str = ""
     status: str = "new"
-    assigned_agent_id: Optional[str] = None
-    notes: str = ""
-    property_interest: str = ""
-    budget: str = ""
+    assigned_to: Optional[str] = None
+    property_interest_id: Optional[str] = None
+    budget: Optional[float] = None
     occupation: str = ""
-    occupation: str = ""
+    description: str = ""
+
 
 class LeadUpdate(BaseModel):
     name: Optional[str] = None
@@ -64,62 +126,34 @@ class LeadUpdate(BaseModel):
     email: Optional[str] = None
     source: Optional[str] = None
     status: Optional[str] = None
-    assigned_agent_id: Optional[str] = None
-    notes: Optional[str] = None
-    property_interest: Optional[str] = None
+    assigned_to: Optional[str] = None
     property_interest_id: Optional[str] = None
+    budget: Optional[float] = None
     occupation: Optional[str] = None
-    occupation: Optional[str] = None
-    budget: Optional[str] = None
+    description: Optional[str] = None
 
-class LeadNoteCreate(BaseModel):
-    content: str
-    meeting_date: Optional[str] = None
-    reminder_days: Optional[int] = None
 
 class LeadAssignRequest(BaseModel):
     lead_ids: List[str] = []
-    agent_ids: List[str] = []
-    mode: str = "selective"  # selective, batch, random_selected, fully_random
-    count_per_agent: Optional[int] = None
+    user_ids: List[str] = []
+    mode: str = "selective"
+    count_per_user: Optional[int] = None
 
-# ---- Call Models ----
-class OutboundCallRequest(BaseModel):
-    lead_id: Optional[str] = None
-    phone_number: str
-    agent_id: Optional[str] = None
 
-class ManualCallLog(BaseModel):
-    lead_id: Optional[str] = None
-    notes: str = ""
-    duration_minutes: int = 0
+# ---------------------------------------------------------------------------
+# Properties
+# ---------------------------------------------------------------------------
 
-# ---- Activity Models ----
-class HeartbeatRequest(BaseModel):
-    session_id: str
-    is_idle: bool = False
-
-# ---- Admin Models ----
-class AgentTypeUpdate(BaseModel):
-    role: str
-
-class TwilioNumberAssign(BaseModel):
-    twilio_number_id: Optional[str] = None
-
-class TwilioNumberCreate(BaseModel):
-    phone_number: str
-    friendly_name: str = ""
-
-# ---- Property Models ----
 class PropertyCreate(BaseModel):
     name: str
     location: str = ""
     value: float = 0
-    status: str = "available"  # available, sold, archived
+    status: str = "available"
     description: str = ""
     property_type: str = ""
     bedrooms: Optional[int] = None
     area_sqft: Optional[float] = None
+
 
 class PropertyUpdate(BaseModel):
     name: Optional[str] = None
@@ -131,13 +165,18 @@ class PropertyUpdate(BaseModel):
     bedrooms: Optional[int] = None
     area_sqft: Optional[float] = None
 
-# ---- Meeting Models ----
+
+# ---------------------------------------------------------------------------
+# Meetings
+# ---------------------------------------------------------------------------
+
 class MeetingCreate(BaseModel):
     lead_id: str
     property_id: Optional[str] = None
     meeting_date: str
     notes: str = ""
-    status: str = "scheduled"  # scheduled, completed, cancelled, no_show
+    status: str = "scheduled"
+
 
 class MeetingUpdate(BaseModel):
     meeting_date: Optional[str] = None
@@ -145,7 +184,11 @@ class MeetingUpdate(BaseModel):
     status: Optional[str] = None
     property_id: Optional[str] = None
 
-# ---- Deal Models ----
+
+# ---------------------------------------------------------------------------
+# Deals
+# ---------------------------------------------------------------------------
+
 class DealCreate(BaseModel):
     lead_id: str
     property_id: str
@@ -153,12 +196,17 @@ class DealCreate(BaseModel):
     deal_value: float
     notes: str = ""
 
+
 class DealUpdate(BaseModel):
-    status: Optional[str] = None  # pending, closed, cancelled
+    status: Optional[str] = None
     notes: Optional[str] = None
 
-# ---- Config Models ----
-class ConfigUpdate(BaseModel):
+
+# ---------------------------------------------------------------------------
+# Org Config
+# ---------------------------------------------------------------------------
+
+class OrgConfigUpdate(BaseModel):
     app_name: Optional[str] = None
     dashboard_headline: Optional[str] = None
     total_sales_display: Optional[str] = None
@@ -170,13 +218,51 @@ class ConfigUpdate(BaseModel):
     commission_percentage_alt: Optional[float] = None
     rechurn_days: Optional[int] = None
     currency: Optional[str] = None
-    aed_to_inr_rate: Optional[float] = None
+    usd_to_inr_rate: Optional[float] = None
     show_app_name: Optional[bool] = None
     show_tagline: Optional[bool] = None
     logo_shape: Optional[str] = None
 
-# ---- Payroll Models ----
+
+# ---------------------------------------------------------------------------
+# HR
+# ---------------------------------------------------------------------------
+
 class PayrollGenerate(BaseModel):
     month: int
     year: int
-    agent_id: Optional[str] = None  # None = generate for all
+    user_id: Optional[str] = None
+
+
+class LocationPing(BaseModel):
+    lat: float
+    lng: float
+    accuracy: Optional[float] = None
+
+
+class IncentiveCreate(BaseModel):
+    user_id: str
+    amount: float
+    reason: str
+
+
+class IncentiveApprove(BaseModel):
+    status: str  # approved | rejected
+
+
+# ---------------------------------------------------------------------------
+# Calls
+# ---------------------------------------------------------------------------
+
+class ManualCallLog(BaseModel):
+    lead_id: Optional[str] = None
+    notes: str = ""
+    duration_minutes: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Activity
+# ---------------------------------------------------------------------------
+
+class HeartbeatRequest(BaseModel):
+    is_idle: bool = False
