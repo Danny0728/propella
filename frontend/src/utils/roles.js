@@ -31,7 +31,7 @@ export const can = {
   softDeleteLead:       (u) => hasPermission(u, 'add_lead') || hasPermission(u, 'assign_leads'),
   permDeleteLead:       (u) => hasPermission(u, 'manage_users'),
   viewReports:          (u) => hasPermission(u, 'view_reports'),
-  viewPayroll:          (u) => ['view_payroll', 'manage_payroll', 'view_team_payroll', 'view_own_payroll'].some((p) => hasPermission(u, p)),
+  viewPayroll:          (u) => !!u, // everyone can see their own payslips
   managePayroll:        (u) => hasPermission(u, 'manage_payroll'),
   viewAuditLogs:        (u) => hasPermission(u, 'view_audit_logs'),
   viewProperties:       (u) => hasPermission(u, 'view_properties'),

@@ -20,7 +20,7 @@ Route files in `backend/routes/` that are not included in `server.py` are v1 cod
 
 ## How pay works
 
-- **Meetings** pay the owner of the lead at the time of booking, once marked completed. The rate and monthly target are in Settings, in rupees. Only an admin can reopen a finished meeting.
+- **Meetings** pay the owner of the lead at the time of booking, once marked completed. The rate and monthly target are in Settings, in rupees. Only an admin can reopen a finished meeting. If the lead has no owner, the meeting counts for whoever booked it.
 - **Deals** pay the owner of the lead when the deal was opened. Marking a lead as won opens a pending deal, which an admin checks, prices and closes. Commission counts in the month the deal closes. A won lead without an owner gets its deal once it is assigned.
 - **Incentives** are paid once, in the first payroll generated for a month that covers their approval.
 - Commissions and incentives are in USD. Payroll converts them at the organization's rate and stores that rate on the payslip.
@@ -30,7 +30,11 @@ Route files in `backend/routes/` that are not included in `server.py` are v1 cod
 
 ### Upgrading from an earlier v2 version
 
-If `/api/hr/payroll/generate` was ever used, incentives it already paid are not marked as paid, and the next payroll would pay them again. First set `paid_period` (for example `"2026-12"`) on those records in the `incentives` collection.
+If `/api/hr/payroll/generate` was ever used, do this before generating a new month:
+
+1. Incentives it already paid are not marked as paid, so they would be paid again. Set `paid_period` (for example `"2026-12"`) on those records in the `incentives` collection.
+2. Delete any duplicate payslips for the same person and month from the `payroll` collection.
+3. Months used to follow UTC. Generate the latest paid month again, so a deal closed near midnight is not counted in two months. Do the same if you change `BUSINESS_TIMEZONE`.
 
 ## Run with Docker Compose
 

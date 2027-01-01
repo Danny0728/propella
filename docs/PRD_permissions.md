@@ -134,7 +134,7 @@ Admin can grant additional permissions to any user via the Admin Panel:
 | `view_team_calls` | Team call logs |
 | `view_own_meetings` | Own meetings |
 | `view_team_meetings` | Team meetings |
-| `view_own_payroll` | Own payroll record |
+| `view_own_payroll` | Own payroll record. Everyone can read their own payslips, even without it |
 | `view_team_payroll` | Team payroll |
 | `view_payroll` | All payroll (HR) |
 | `manage_payroll` | Generate payroll records and view everyone's payslips |

@@ -102,7 +102,7 @@ def test_who_sees_which_payslips(paid_org, rival):
     assert seen(org, "manager") == {org.uid("exec"), org.uid("exec2")}
     assert seen(org, "exec") == {org.uid("exec")}
     assert seen(rival, "admin") == set()
-    assert org.call("marketing", "GET", "/api/hr/payroll").status_code == 403
+    assert seen(org, "marketing") == set()
     assert org.call("exec", "GET", f"/api/hr/payroll?user_id={org.uid('exec2')}").json() == []
 
     url = f"/api/hr/payroll/{slips[org.uid('exec')]['id']}/pdf"
@@ -147,6 +147,25 @@ def test_concurrent_runs_make_one_payslip_each(paid_org):
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(run, range(4)))
         assert paid_org.db.payroll.count_documents({"month": month}) == 3
+
+
+def test_payslip_id_is_fixed_by_person_and_month(paid_org):
+    # This is what stops two runs at the same moment from both inserting
+    slip = generate(paid_org, {"month": 3, "year": 2026})[paid_org.uid("exec")]
+    assert slip["id"] == f"acme-{paid_org.uid('exec')}-2026-03"
+
+
+def test_anyone_paid_can_read_their_payslip(paid_org):
+    d = deal(paid_org, paid_org.lead("admin", assigned_to=paid_org.uid("marketing")), make_unit(paid_org), 5000).json()
+    paid_org.call("admin", "PUT", f"/api/deals/{d['id']}", json={"status": "closed"})
+    slip = generate(paid_org)[paid_org.uid("marketing")]
+    assert [p["id"] for p in paid_org.call("marketing", "GET", "/api/hr/payroll").json()] == [slip["id"]]
+    assert paid_org.call("marketing", "GET", f"/api/hr/payroll/{slip['id']}/pdf").status_code == 200
+
+
+@pytest.mark.parametrize("query", ["month=13", "year=99"])
+def test_report_rejects_impossible_dates(org, query):
+    assert org.call("admin", "GET", f"/api/reports/user/{org.uid('exec')}?{query}").status_code == 422
 
 
 def test_everyone_who_earned_is_paid(paid_org):

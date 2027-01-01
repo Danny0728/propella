@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 
 from auth import require_permission, get_visible_user_ids
 from periods import day_start_utc
@@ -38,8 +38,8 @@ def _date_range(period: str, month: int, year: int):
 async def user_report(
     user_id: str,
     period: str = "monthly",
-    month: int = None,
-    year: int = None,
+    month: int = Query(None, ge=1, le=12),
+    year: int = Query(None, ge=2000, le=2100),
     current_user: dict = Depends(require_permission("view_reports")),
 ):
     org_id = current_user["org_id"]

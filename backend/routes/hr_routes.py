@@ -143,10 +143,8 @@ async def _payroll_query(user: dict) -> dict:
         return query
     if "view_team_payroll" in permissions:
         query["user_id"] = {"$in": await get_visible_user_ids(user)}
-    elif "view_own_payroll" in permissions:
-        query["user_id"] = user["_id"]
     else:
-        raise HTTPException(403, "Permission 'view_payroll' required")
+        query["user_id"] = user["_id"]
     return query
 
 
