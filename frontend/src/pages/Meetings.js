@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import api from '../utils/api';
-import { Plus, Calendar, Check, X as XIcon, Clock, AlertTriangle } from 'lucide-react';
+import { can } from '../utils/roles';
+import api, { errorMessage } from '../utils/api';
+import UnitSelect from '../components/UnitSelect';
+import { Plus, Calendar, Check, X as XIcon, AlertTriangle } from 'lucide-react';
 
 const STATUS_COLORS = {
   scheduled: 'bg-blue-500/10 text-blue-400',
@@ -14,32 +16,28 @@ const STATUS_COLORS = {
 export default function Meetings() {
   const { user } = useAuth();
   const toast = useToast();
-  const isAdmin = user?.role === 'admin' || user?.role === 'manager';
   const [meetings, setMeetings] = useState([]);
   const [leads, setLeads] = useState([]);
-  const [properties, setProperties] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ lead_id: '', property_id: '', meeting_date: '', notes: '', status: 'scheduled' });
+  const [form, setForm] = useState({ lead_id: '', property_id: '', meeting_date: '', notes: '' });
   const [statusFilter, setStatusFilter] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ limit: 500 });
       if (statusFilter) params.set('status', statusFilter);
-      const [meetRes, leadRes, propRes] = await Promise.all([
+      const [meetRes, leadRes] = await Promise.all([
         api.get(`/api/meetings?${params}`),
-        api.get('/api/leads?limit=200'),
-        api.get('/api/properties?limit=200')
+        api.get('/api/leads?limit=500')
       ]);
       setMeetings(meetRes.data.meetings);
       setTotal(meetRes.data.total);
       setLeads(leadRes.data.leads);
-      setProperties(propRes.data.properties);
-    } catch (err) { console.error(err); }
+    } catch (err) { toast.error(errorMessage(err, 'Could not load meetings')); }
     finally { setLoading(false); }
-  }, [statusFilter]);
+  }, [statusFilter, toast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -47,13 +45,13 @@ export default function Meetings() {
     e.preventDefault();
     try {
       await api.post('/api/meetings', form);
-      setShowForm(false); setForm({ lead_id: '', property_id: '', meeting_date: '', notes: '', status: 'scheduled' }); load();
-    } catch (err) { toast.error(err.response?.data?.detail || 'Error'); }
+      setShowForm(false); setForm({ lead_id: '', property_id: '', meeting_date: '', notes: '' }); load();
+    } catch (err) { toast.error(errorMessage(err, 'Could not create the meeting')); }
   };
 
   const updateStatus = async (id, status) => {
     try { await api.put(`/api/meetings/${id}`, { status }); load(); }
-    catch (err) { toast.error('Error updating meeting'); }
+    catch (err) { toast.error(errorMessage(err, 'Could not update the meeting')); }
   };
 
   return (
@@ -64,7 +62,7 @@ export default function Meetings() {
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm">
             <option value="">All</option><option value="scheduled">Scheduled</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option><option value="no_show">No Show</option>
           </select>
-          <button onClick={() => setShowForm(true)} className="flex items-center gap-2 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-dark-900 font-medium rounded-lg text-sm"><Plus className="w-4 h-4" />New Meeting</button>
+          {can.addMeeting(user) && <button onClick={() => setShowForm(true)} className="flex items-center gap-2 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-dark-900 font-medium rounded-lg text-sm"><Plus className="w-4 h-4" />New Meeting</button>}
         </div>
       </div>
 
@@ -77,15 +75,19 @@ export default function Meetings() {
               <div>
                 <div className="flex items-center gap-2 mb-1">
                   <h4 className="text-white font-medium">{m.lead_name || 'Lead'}</h4>
-                  <span className={`px-2 py-0.5 rounded text-xs font-medium ${STATUS_COLORS[m.status] || ''}`}>{m.status}</span>
+                  <span className={`px-2 py-0.5 rounded text-xs font-medium ${STATUS_COLORS[m.status] || ''}`}>{m.status.replace('_', ' ')}</span>
                 </div>
                 <div className="flex flex-wrap gap-3 text-xs text-dark-400">
                   <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{m.meeting_date}</span>
                   <span>Agent: {m.agent_name}</span>
+                  {m.property_name && <span>{m.property_name}</span>}
                   {m.lead_phone && <span>{m.lead_phone}</span>}
                   {m.notes && <span className="text-dark-500">{m.notes}</span>}
                 </div>
               </div>
+              {m.status !== 'scheduled' && user?.role === 'admin' && (
+                <button onClick={() => updateStatus(m.id, 'scheduled')} className="px-3 py-1.5 bg-dark-700 text-dark-300 hover:bg-dark-600 rounded text-xs">Reopen</button>
+              )}
               {m.status === 'scheduled' && (
                 <div className="flex gap-2">
                   <button onClick={() => updateStatus(m.id, 'completed')} className="px-3 py-1.5 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded text-xs flex items-center gap-1"><Check className="w-3 h-3" />Done</button>
@@ -107,7 +109,7 @@ export default function Meetings() {
             </div>
             <form onSubmit={handleSubmit} className="p-5 space-y-4">
               <div><label className="block text-sm text-dark-300 mb-1">Lead *</label><select value={form.lead_id} onChange={e => setForm({...form, lead_id: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Lead</option>{leads.map(l => <option key={l.id} value={l.id}>{l.name} {l.phone ? `(${l.phone})` : ''}</option>)}</select></div>
-              <div><label className="block text-sm text-dark-300 mb-1">Property</label><select value={form.property_id} onChange={e => setForm({...form, property_id: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Property</option>{properties.filter(p => p.status === 'available').map(p => <option key={p.id} value={p.id}>{p.name} - ${p.value?.toLocaleString()}</option>)}</select></div>
+              <div><label className="block text-sm text-dark-300 mb-1">Property</label><UnitSelect value={form.property_id} onChange={unit => setForm({...form, property_id: unit?.id || ''})} /></div>
               <div><label className="block text-sm text-dark-300 mb-1">Date *</label><input type="date" value={form.meeting_date} onChange={e => setForm({...form, meeting_date: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
               <div><label className="block text-sm text-dark-300 mb-1">Notes</label><textarea value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm resize-none h-16" /></div>
               <div className="flex gap-3"><button type="button" onClick={() => setShowForm(false)} className="flex-1 py-2.5 bg-dark-800 text-dark-300 rounded-lg text-sm">Cancel</button><button type="submit" className="flex-1 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 rounded-lg text-sm font-medium">Create Meeting</button></div>

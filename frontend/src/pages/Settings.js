@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useConfig } from '../contexts/ConfigContext';
 import { useToast } from '../contexts/ToastContext';
-import api from '../utils/api';
-import { Settings as SettingsIcon, Save, Shield } from 'lucide-react';
+import api, { errorMessage } from '../utils/api';
+import { Save, Shield } from 'lucide-react';
 
 export default function Settings() {
   const { user } = useAuth();
@@ -17,7 +17,7 @@ export default function Settings() {
       const res = await api.put('/api/config', config);
       setConfig(res.data);
       toast.success('Settings saved!');
-    } catch (err) { toast.error(err.response?.data?.detail || 'Error saving'); }
+    } catch (err) { toast.error(errorMessage(err, 'Error saving')); }
     finally { setSaving(false); }
   };
 
@@ -135,12 +135,12 @@ export default function Settings() {
       <div className="glass rounded-xl p-5 space-y-4">
         <h4 className="text-white font-medium border-b border-dark-700 pb-2">Lead Re-Churn Settings</h4>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <SettingField label="Re-churn After (Days)" value={config?.rechurn_days?.toString() || ''} onChange={v => setConfig({...config, rechurn_days: parseInt(v) || 15})} type="number" />
+          <SettingField label="Re-churn After (Days)" value={config?.rechurn_days?.toString() || ''} onChange={v => setConfig({...config, rechurn_days: parseInt(v) || 1})} type="number" />
         </div>
       </div>
       <div className="glass rounded-xl p-5 space-y-4">
         <h4 className="text-white font-medium border-b border-dark-700 pb-2">Currency Settings (Admin Only)</h4>
-        <p className="text-dark-400 text-xs">All values display in USD by default. Toggle to show INR equivalent for executives.</p>
+        <p className="text-dark-400 text-xs">Payroll converts USD commissions and incentives to rupees at this rate.</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-sm text-dark-300 mb-1">Display Currency</label>

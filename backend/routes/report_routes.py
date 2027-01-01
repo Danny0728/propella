@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 
-from auth import require_permission, get_current_user
+from auth import require_permission, get_visible_user_ids
+from periods import day_start_utc
 from database import (
     users, meetings, deals, call_logs,
     payroll, attendance, activity_logs,
@@ -37,29 +38,34 @@ def _date_range(period: str, month: int, year: int):
 async def user_report(
     user_id: str,
     period: str = "monthly",
-    month: int = None,
-    year: int = None,
+    month: int = Query(None, ge=1, le=12),
+    year: int = Query(None, ge=2000, le=2100),
     current_user: dict = Depends(require_permission("view_reports")),
 ):
     org_id = current_user["org_id"]
+    if user_id not in await get_visible_user_ids(current_user):
+        raise HTTPException(404, "User not found")
     now = datetime.utcnow()
     start, end = _date_range(period, month or now.month, year or now.year)
 
-    target = await users.find_one({"_id": user_id, "org_id": org_id}, {"password_hash": 0})
+    target = await users.find_one({"_id": user_id, "org_id": org_id}, {"password_hash": 0, "profile_picture": 0})
     if not target:
         raise HTTPException(404, "User not found")
     target["id"] = target.pop("_id")
 
     # Meetings
-    meeting_base = {"org_id": org_id, "agent_id": user_id, "meeting_date": {"$gte": start, "$lt": end}}
+    meeting_base = {"org_id": org_id, "agent_id": user_id, "is_deleted": False, "meeting_date": {"$gte": start, "$lt": end}}
     meetings_total = await meetings.count_documents(meeting_base)
     meetings_completed = await meetings.count_documents({**meeting_base, "status": "completed"})
 
     # Deals
-    deals_closed = await deals.count_documents({"org_id": org_id, "agent_id": user_id, "status": "closed"})
+    deals_closed = await deals.count_documents({
+        "org_id": org_id, "agent_id": user_id, "is_deleted": False, "status": "closed",
+        "closed_at": {"$gte": day_start_utc(start), "$lt": day_start_utc(end)},
+    })
     comm_pipeline = [
-        {"$match": {"org_id": org_id, "agent_id": user_id, "status": "closed",
-                    "closed_at": {"$gte": start, "$lt": end}}},
+        {"$match": {"org_id": org_id, "agent_id": user_id, "is_deleted": False, "status": "closed",
+                    "closed_at": {"$gte": day_start_utc(start), "$lt": day_start_utc(end)}}},
         {"$group": {"_id": None, "total": {"$sum": "$commission_amount"}}},
     ]
     comm_result = await deals.aggregate(comm_pipeline).to_list(1)

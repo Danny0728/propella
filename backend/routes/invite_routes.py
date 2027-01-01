@@ -3,7 +3,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException
 
 from database import org_invitations, organizations, org_config, users
-from auth import hash_invite_token, hash_password, create_token, effective_permissions
+from auth import hash_invite_token, hash_password, create_token, effective_permissions, validate_new_password
 from models import InviteCompleteRequest
 
 router = APIRouter(prefix="/api/invite", tags=["invite"])
@@ -31,6 +31,7 @@ async def validate_invite(token: str, id: str):
 
 @router.post("/complete")
 async def complete_invite(body: InviteCompleteRequest):
+    validate_new_password(body.password)
     token_hash = hash_invite_token(body.token)
     invite = await org_invitations.find_one(
         {"_id": body.invitation_id, "token_hash": token_hash}
@@ -44,6 +45,10 @@ async def complete_invite(body: InviteCompleteRequest):
 
     org_id = invite["org_id"]
     role = invite["role"]
+
+    org = await organizations.find_one({"_id": org_id})
+    if not org or not org.get("is_active", True):
+        raise HTTPException(400, "This organization is inactive")
 
     existing = await users.find_one({"email": invite["email"]})
     if existing:

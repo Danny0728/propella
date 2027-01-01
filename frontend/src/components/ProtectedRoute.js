@@ -1,9 +1,10 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function ProtectedRoute({ children, requireSuperadmin = false }) {
   const { user, loading } = useAuth();
+  const { pathname } = useLocation();
 
   if (loading) {
     return (
@@ -14,6 +15,7 @@ export default function ProtectedRoute({ children, requireSuperadmin = false }) 
   }
 
   if (!user) return <Navigate to="/login" replace />;
+  if (user.must_change_password && pathname !== '/profile') return <Navigate to="/profile" replace />;
   if (requireSuperadmin && !user.is_superadmin) return <Navigate to="/" replace />;
 
   return children;

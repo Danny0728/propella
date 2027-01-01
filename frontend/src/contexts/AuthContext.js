@@ -28,14 +28,17 @@ export function AuthProvider({ children }) {
     return () => clearInterval(id);
   }, [user]);
 
-  const login = useCallback(async (email, password) => {
-    const res = await api.post('/api/auth/login', { email, password });
-    const { token, user: userData } = res.data;
+  const startSession = useCallback(({ token, user: userData }) => {
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(userData));
     setUser(userData);
     return userData;
   }, []);
+
+  const login = useCallback(async (email, password) => {
+    const res = await api.post('/api/auth/login', { email, password });
+    return startSession(res.data);
+  }, [startSession]);
 
   const logout = useCallback(() => {
     localStorage.removeItem('token');
@@ -52,7 +55,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, login, startSession, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

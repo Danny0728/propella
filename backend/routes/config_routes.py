@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 import httpx
 import os
 import base64
+from audit import log_audit, log_update
 from auth import get_current_user, require_permission
 from database import org_config
 from models import OrgConfigUpdate
@@ -51,6 +52,7 @@ async def upload_logo(file: UploadFile = File(...), admin=Depends(require_permis
         {"$set": {"logo_data": data_uri, "updated_at": datetime.utcnow().isoformat()}},
         upsert=True,
     )
+    await log_audit(admin, "update", "config", details="Logo")
     return {"message": "Logo updated successfully", "logo_data": data_uri}
 
 @router.post("/upload-favicon")
@@ -68,16 +70,20 @@ async def upload_favicon(file: UploadFile = File(...), admin=Depends(require_per
         {"$set": {"favicon_data": data_uri, "updated_at": datetime.utcnow().isoformat()}},
         upsert=True,
     )
+    await log_audit(admin, "update", "config", details="Favicon")
     return {"message": "Favicon updated", "favicon_data": data_uri}
 
 @router.get("/exchange-rate")
-async def get_live_exchange_rate(user=Depends(get_current_user)):
+async def get_live_exchange_rate(user=Depends(require_permission("manage_config"))):
     """Fetch live USD to INR rate from public API."""
     try:
         async with httpx.AsyncClient(timeout=5) as client:
             res = await client.get("https://open.er-api.com/v6/latest/USD")
             data = res.json()
             rate = data["rates"]["INR"]
+            before = await org_config.find_one({"org_id": user["org_id"]}) or {}
+            await log_update(user, "config", {**DEFAULT_CONFIG, **before, "_id": user["org_id"]},
+                             {"usd_to_inr_rate": rate}, details="Live rate")
             await org_config.update_one(
                 {"org_id": user["org_id"]},
                 {"$set": {"usd_to_inr_rate": rate, "rate_updated_at": datetime.utcnow().isoformat()}},
@@ -99,9 +105,12 @@ async def update_config(req: OrgConfigUpdate, admin=Depends(require_permission("
     """Admin updates org configuration."""
     org_id = admin["org_id"]
     update_data = {k: v for k, v in req.dict().items() if v is not None}
+    before = await org_config.find_one({"org_id": org_id}) or {}
     update_data["updated_at"] = datetime.utcnow().isoformat()
 
     await org_config.update_one({"org_id": org_id}, {"$set": update_data}, upsert=True)
+
+    await log_update(admin, "config", {**DEFAULT_CONFIG, **before, "_id": org_id}, update_data)
 
     config = await org_config.find_one({"org_id": org_id}, {"_id": 0})
     return {**DEFAULT_CONFIG, **config}

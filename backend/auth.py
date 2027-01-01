@@ -13,7 +13,12 @@ from database import users, organizations
 
 load_dotenv()
 
-JWT_SECRET = os.getenv("JWT_SECRET", "propella_secret_change_me")
+JWT_SECRET = os.getenv("JWT_SECRET", "")
+if len(JWT_SECRET) < 32 or JWT_SECRET.startswith("change-me"):
+    raise RuntimeError(
+        "JWT_SECRET must be set to a random value of at least 32 characters. "
+        'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+    )
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRY_HOURS = 24
 
@@ -86,18 +91,36 @@ def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode(), hashed.encode())
 
 
+MIN_PASSWORD_LENGTH = 8
+
+# Earlier versions gave every new or reset account this same password.
+LEGACY_SHARED_PASSWORD = "Propella@123"
+
+
+def generate_temp_password() -> str:
+    return secrets.token_urlsafe(12)
+
+
+def validate_new_password(password: str):
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(400, f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if password == LEGACY_SHARED_PASSWORD:
+        raise HTTPException(400, "Choose a different password")
+
+
 # ---------------------------------------------------------------------------
 # Token helpers
 # ---------------------------------------------------------------------------
 
 def create_token(user_id: str, org_id: Optional[str], role: str,
-                 permissions: List[str], is_superadmin: bool) -> str:
+                 permissions: List[str], is_superadmin: bool, token_version: int = 0) -> str:
     payload = {
         "user_id": user_id,
         "org_id": org_id,
         "role": role,
         "permissions": permissions,
         "is_superadmin": is_superadmin,
+        "token_version": token_version,
         "exp": datetime.utcnow() + timedelta(hours=JWT_EXPIRY_HOURS),
         "iat": datetime.utcnow(),
     }
@@ -145,7 +168,25 @@ async def get_current_user(request: Request) -> dict:
     user = await users.find_one({"_id": payload["user_id"], "is_active": True})
     if not user:
         raise HTTPException(401, "User not found or inactive")
+    # The version goes up on every password change, which ends all older sessions
+    if payload.get("token_version", 0) != user.get("token_version", 0):
+        raise HTTPException(401, "Session expired. Please log in again.")
+    if not await is_org_active(user):
+        raise HTTPException(401, "Organization is inactive")
+    if user.get("must_change_password") and request.url.path not in PASSWORD_CHANGE_PATHS:
+        raise HTTPException(403, "Password change required")
     return user
+
+
+# The only endpoints open to a user still on a temporary password
+PASSWORD_CHANGE_PATHS = {"/api/auth/me", "/api/auth/profile/password"}
+
+
+async def is_org_active(user: dict) -> bool:
+    if user.get("is_superadmin"):
+        return True
+    org = await organizations.find_one({"_id": user.get("org_id")}, {"is_active": 1})
+    return bool(org and org.get("is_active", True))
 
 
 async def require_superadmin(request: Request) -> dict:
@@ -196,6 +237,8 @@ async def get_visible_user_ids(current_user: dict) -> List[str]:
     - manager             → their executives (1 hop)
     - executive           → only themselves
     - functional roles    → only themselves (unless they also have hierarchy role)
+
+    Deactivated users are included so their leads stay visible to their managers.
     """
     if current_user.get("is_superadmin"):
         return []  # caller should skip filter for superadmin
@@ -206,7 +249,7 @@ async def get_visible_user_ids(current_user: dict) -> List[str]:
 
     if role == "admin":
         all_users = await users.find(
-            {"org_id": org_id, "is_active": True},
+            {"org_id": org_id},
             {"_id": 1}
         ).to_list(None)
         return [u["_id"] for u in all_users]
@@ -218,7 +261,7 @@ async def get_visible_user_ids(current_user: dict) -> List[str]:
 
     for _ in range(max_hops):
         children = await users.find(
-            {"org_id": org_id, "reports_to": {"$in": current_level_ids}, "is_active": True},
+            {"org_id": org_id, "reports_to": {"$in": current_level_ids}},
             {"_id": 1}
         ).to_list(None)
         child_ids = [c["_id"] for c in children]
@@ -248,6 +291,17 @@ async def check_seat_limit(org_id: str):
 # ---------------------------------------------------------------------------
 # Effective permissions helper
 # ---------------------------------------------------------------------------
+
+ALL_PERMISSIONS = {p for perms in ROLE_DEFAULT_PERMISSIONS.values() for p in perms}
+
+
+def granted_extras(user: dict) -> List[str]:
+    """Permissions an admin granted on top of the role. Older accounts only have the merged list."""
+    if "extra_permissions" in user:
+        return user["extra_permissions"]
+    defaults = ROLE_DEFAULT_PERMISSIONS.get(user["role"], [])
+    return sorted(set(user.get("permissions", [])) - set(defaults))
+
 
 def effective_permissions(role: str, extra_permissions: List[str]) -> List[str]:
     base = set(ROLE_DEFAULT_PERMISSIONS.get(role, []))

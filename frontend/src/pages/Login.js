@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { errorMessage } from '../utils/api';
 import { Eye, EyeOff, Building2 } from 'lucide-react';
 
 export default function Login() {
@@ -19,7 +20,7 @@ export default function Login() {
       const user = await login(form.email, form.password);
       navigate(user.is_superadmin ? '/superadmin' : '/');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid credentials');
+      setError(errorMessage(err, 'Could not sign in. Please try again.'));
     } finally {
       setLoading(false);
     }

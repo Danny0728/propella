@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { can, HIERARCHY_ROLES, FUNCTIONAL_ROLES } from '../utils/roles';
-import api from '../utils/api';
+import api, { errorMessage } from '../utils/api';
 import {
   Shield, Plus, X, RefreshCw, UserCheck, UserX,
   Key, Edit2, Users, ChevronDown, ChevronUp, Copy, Check,
@@ -94,7 +94,7 @@ export default function AdminPanel() {
     setLoading(true);
     try {
       const [usersRes, defaultsRes] = await Promise.all([
-        api.get('/api/users'),
+        api.get('/api/users?include_inactive=true'),
         api.get('/api/users/permissions/defaults'),
       ]);
       setUsersList(usersRes.data);
@@ -147,7 +147,7 @@ export default function AdminPanel() {
       setForm(EMPTY_FORM);
       loadUsers();
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to create user');
+      toast.error(errorMessage(err, 'Failed to create user'));
     } finally {
       setSubmitting(false);
     }
@@ -163,7 +163,7 @@ export default function AdminPanel() {
       setEditTarget(null);
       loadUsers();
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to update user');
+      toast.error(errorMessage(err, 'Failed to update user'));
     } finally {
       setSubmitting(false);
     }
@@ -182,12 +182,12 @@ export default function AdminPanel() {
     setSubmitting(true);
     try {
       const perms = Object.keys(permChecked).filter(k => permChecked[k]);
-      const res = await api.put(`/api/users/${permTarget.id}/permissions`, { permissions: perms });
+      await api.put(`/api/users/${permTarget.id}/permissions`, { permissions: perms });
       toast.success('Permissions updated');
       setPermTarget(null);
       loadUsers();
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to update permissions');
+      toast.error(errorMessage(err, 'Failed to update permissions'));
     } finally {
       setSubmitting(false);
     }
@@ -202,7 +202,7 @@ export default function AdminPanel() {
       toast.success(`User ${action}d`);
       loadUsers();
     } catch (err) {
-      toast.error(err.response?.data?.detail || `Failed to ${action} user`);
+      toast.error(errorMessage(err, `Failed to ${action} user`));
     }
   }
 
@@ -214,7 +214,7 @@ export default function AdminPanel() {
       setResetTarget(null);
       toast.success('Password reset');
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to reset password');
+      toast.error(errorMessage(err, 'Failed to reset password'));
     } finally {
       setSubmitting(false);
     }
@@ -226,7 +226,10 @@ export default function AdminPanel() {
     setTimeout(() => setCopied(false), 2000);
   }
 
-  const otherUsers = usersList.filter(u => editTarget ? u.id !== editTarget.id : true);
+  const activeUsers = usersList.filter(u => u.is_active);
+  // Keep the current manager listed even if deactivated, so saving does not hide or lose them
+  const otherUsers = usersList.filter(u =>
+    u.id !== editTarget?.id && (u.is_active || u.id === editTarget?.reports_to));
 
   if (loading) {
     return (
@@ -301,10 +304,9 @@ export default function AdminPanel() {
                         <ActionBtn icon={<Edit2 className="w-3.5 h-3.5" />} label="Edit" onClick={() => openEdit(u)} />
                         <ActionBtn icon={<Shield className="w-3.5 h-3.5" />} label="Permissions" onClick={() => openPermissions(u)} />
                         <ActionBtn icon={<Key className="w-3.5 h-3.5" />} label="Reset Password" onClick={() => setResetTarget(u)} />
-                        {u.is_active
+                        {u.role !== 'admin' && (u.is_active
                           ? <ActionBtn icon={<UserX className="w-3.5 h-3.5" />} label="Deactivate" danger onClick={() => toggleActive(u)} />
-                          : <ActionBtn icon={<UserCheck className="w-3.5 h-3.5" />} label="Activate" onClick={() => toggleActive(u)} />
-                        }
+                          : <ActionBtn icon={<UserCheck className="w-3.5 h-3.5" />} label="Activate" onClick={() => toggleActive(u)} />)}
                       </div>
                     </td>
                   </tr>
@@ -320,7 +322,7 @@ export default function AdminPanel() {
         <Modal title="Add User" onClose={() => setShowAddModal(false)}>
           <UserForm
             form={form} setForm={setForm}
-            allUsers={usersList} onSubmit={handleAdd}
+            allUsers={activeUsers} onSubmit={handleAdd}
             submitting={submitting} submitLabel="Create User"
             onCancel={() => setShowAddModal(false)}
           />
@@ -380,7 +382,7 @@ export default function AdminPanel() {
           <div className="space-y-4">
             <p className="text-dark-300 text-sm">
               Share these credentials with <span className="text-white font-medium">{createdInfo.user.full_name || createdInfo.user.email}</span>.
-              They should change their password after first login.
+              They will be asked to choose their own password when they first log in. This one is shown only once.
             </p>
             <div className="bg-dark-800 rounded-lg p-4 space-y-2">
               <div className="flex justify-between text-sm">
@@ -468,7 +470,8 @@ function UserForm({ form, setForm, allUsers, onSubmit, submitting, submitLabel, 
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Role *">
-          <select value={form.role} onChange={set('role')} className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500">
+          <select value={form.role} onChange={set('role')} disabled={form.role === 'admin'} className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500">
+            {form.role === 'admin' && <option value="admin">admin</option>}
             {[...HIERARCHY_ROLES.filter(r => r !== 'admin'), ...FUNCTIONAL_ROLES].map(r => (
               <option key={r} value={r}>{r}</option>
             ))}
@@ -483,7 +486,7 @@ function UserForm({ form, setForm, allUsers, onSubmit, submitting, submitLabel, 
         <select value={form.reports_to} onChange={set('reports_to')} className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500">
           <option value="">— None —</option>
           {allUsers.map(u => (
-            <option key={u.id} value={u.id}>{u.full_name} ({u.role})</option>
+            <option key={u.id} value={u.id}>{u.full_name} ({u.role}{u.is_active ? '' : ', inactive'})</option>
           ))}
         </select>
       </Field>

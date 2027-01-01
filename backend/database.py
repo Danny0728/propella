@@ -5,7 +5,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
-DB_NAME = os.getenv("DB_NAME", "propella")
+# MONGO_DB is the older name for the same setting
+DB_NAME = os.getenv("DB_NAME") or os.getenv("MONGO_DB") or "propella"
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -17,6 +18,8 @@ org_config = db["org_config"]
 users = db["users"]
 leads = db["leads"]
 properties = db["properties"]
+developers = db["developers"]
+projects = db["projects"]
 unit_types = db["unit_types"]
 meetings = db["meetings"]
 deals = db["deals"]
@@ -55,12 +58,16 @@ async def create_indexes():
     await properties.create_index([("org_id", 1), ("status", 1)])
     await properties.create_index([("org_id", 1), ("is_deleted", 1)])
 
+    for inventory in (developers, projects, unit_types):
+        await inventory.create_index([("org_id", 1), ("is_deleted", 1)])
+
     await meetings.create_index([("org_id", 1), ("agent_id", 1)])
     await meetings.create_index([("org_id", 1), ("lead_id", 1)])
     await meetings.create_index([("org_id", 1), ("meeting_date", -1)])
 
     await deals.create_index([("org_id", 1), ("agent_id", 1)])
     await deals.create_index([("org_id", 1), ("status", 1)])
+    await deals.create_index([("org_id", 1), ("lead_id", 1)])
 
     await payroll.create_index([("org_id", 1), ("user_id", 1), ("month", 1), ("year", 1)])
 

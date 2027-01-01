@@ -1,12 +1,12 @@
 import React from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useConfig } from '../contexts/ConfigContext';
 import { can } from '../utils/roles';
 import {
-  LayoutDashboard, Users, FileText, Building2, Handshake,
-  DollarSign, BarChart2, Settings, LogOut, UserCog, Globe,
-  MapPin, Award, Shield,
+  LayoutDashboard, FileText, Building2, Handshake,
+  Calendar, DollarSign, BarChart2, Settings, LogOut, UserCog, Globe,
+  Shield,
 } from 'lucide-react';
 
 const navClass = ({ isActive }) =>
@@ -31,6 +31,8 @@ const LOGO_SHAPE_CLASS = {
 
 export default function Sidebar() {
   const { user, logout } = useAuth();
+  // The platform owner belongs to no organization, so the org pages have nothing to show them
+  const member = user?.is_superadmin ? null : user;
   const { config } = useConfig();
   const navigate = useNavigate();
 
@@ -61,52 +63,44 @@ export default function Sidebar() {
           </Section>
         )}
 
-        <Section label="Main">
+        {member && <Section label="Main">
           <NavLink to="/" end className={navClass}><LayoutDashboard size={16} /> Dashboard</NavLink>
           <NavLink to="/leads" className={navClass}><FileText size={16} /> Leads</NavLink>
-        </Section>
+        </Section>}
 
-        {(can.viewProperties(user) || can.manageDeals(user) || can.assignLeads(user)) && (
+        {(can.addMeeting(member) || can.viewProperties(member) || can.viewDeals(member)) && (
           <Section label="Sales">
-            {can.viewProperties(user) && (
+            {can.addMeeting(member) && (
+              <NavLink to="/meetings" className={navClass}><Calendar size={16} /> Meetings</NavLink>
+            )}
+            {can.viewProperties(member) && (
               <NavLink to="/properties" className={navClass}><Building2 size={16} /> Properties</NavLink>
             )}
-            {can.manageDeals(user) && (
+            {can.viewDeals(member) && (
               <NavLink to="/deals" className={navClass}><Handshake size={16} /> Deals</NavLink>
             )}
-            {can.assignLeads(user) && (
-              <NavLink to="/team" className={navClass}><Users size={16} /> Team</NavLink>
-            )}
           </Section>
         )}
 
-        {(can.managePayroll(user) || can.viewLocation(user) || can.manageIncentives(user)) && (
-          <Section label="HR">
-            {can.managePayroll(user) && (
-              <NavLink to="/payroll" className={navClass}><DollarSign size={16} /> Payroll</NavLink>
-            )}
-            {can.viewLocation(user) && (
-              <NavLink to="/location" className={navClass}><MapPin size={16} /> Location</NavLink>
-            )}
-            {can.manageIncentives(user) && (
-              <NavLink to="/incentives" className={navClass}><Award size={16} /> Incentives</NavLink>
-            )}
+        {can.viewPayroll(member) && (
+          <Section label="Pay">
+            <NavLink to="/payroll" className={navClass}><DollarSign size={16} /> Payroll</NavLink>
           </Section>
         )}
 
-        {can.viewReports(user) && (
+        {can.viewReports(member) && (
           <Section label="Analytics">
             <NavLink to="/reports" className={navClass}><BarChart2 size={16} /> Reports</NavLink>
           </Section>
         )}
 
-        {can.manageUsers(user) && (
+        {can.manageUsers(member) && (
           <Section label="Admin">
             <NavLink to="/admin" className={navClass}><UserCog size={16} /> User Management</NavLink>
-            {can.manageConfig(user) && (
+            {can.manageConfig(member) && (
               <NavLink to="/settings" className={navClass}><Settings size={16} /> Settings</NavLink>
             )}
-            {can.viewAuditLogs(user) && (
+            {can.viewAuditLogs(member) && (
               <NavLink to="/audit" className={navClass}><Shield size={16} /> Audit Logs</NavLink>
             )}
           </Section>
@@ -115,14 +109,18 @@ export default function Sidebar() {
 
       <div className="px-4 py-4 border-t border-gray-800">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center text-white text-sm font-semibold">
-            {user?.full_name?.[0]?.toUpperCase() || '?'}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm text-white truncate">{user?.full_name}</p>
-            <p className="text-xs text-gray-500 capitalize">{user?.role?.replace('_', ' ')}</p>
-          </div>
-          <button onClick={handleLogout} className="text-gray-500 hover:text-red-400 transition-colors">
+          <Link to="/profile" title="My profile" className="flex flex-1 min-w-0 items-center gap-3">
+            <div className="w-8 h-8 flex-shrink-0 rounded-full bg-indigo-600 flex items-center justify-center text-white text-sm font-semibold overflow-hidden">
+              {user?.profile_picture
+                ? <img src={user.profile_picture} alt="" className="w-full h-full object-cover" />
+                : user?.full_name?.[0]?.toUpperCase() || '?'}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm text-white truncate">{user?.full_name}</p>
+              <p className="text-xs text-gray-500 capitalize">{user?.role?.replace('_', ' ')}</p>
+            </div>
+          </Link>
+          <button onClick={handleLogout} title="Log out" className="text-gray-500 hover:text-red-400 transition-colors">
             <LogOut size={16} />
           </button>
         </div>

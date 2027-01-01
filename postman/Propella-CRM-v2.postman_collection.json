@@ -30,7 +30,7 @@
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": "{{base_url}}/api/auth/login",
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"Propella@123\"\n}" }
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"choose-a-password\"\n}" }
           }
         },
         {
@@ -56,7 +56,7 @@
             "method": "PUT",
             "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }],
             "url": "{{base_url}}/api/auth/profile/password",
-            "body": { "mode": "raw", "raw": "{\n  \"current_password\": \"Propella@123\",\n  \"new_password\": \"NewPass@456\"\n}" }
+            "body": { "mode": "raw", "raw": "{\n  \"current_password\": \"choose-a-password\",\n  \"new_password\": \"NewPass@456\"\n}" }
           }
         }
       ]
@@ -155,7 +155,7 @@
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "url": "{{base_url}}/api/invite/complete",
-            "body": { "mode": "raw", "raw": "{\n  \"invitation_id\": \"{{invite_id}}\",\n  \"token\": \"{{invite_token}}\",\n  \"full_name\": \"Jane Admin\",\n  \"password\": \"Propella@123\"\n}" }
+            "body": { "mode": "raw", "raw": "{\n  \"invitation_id\": \"{{invite_id}}\",\n  \"token\": \"{{invite_token}}\",\n  \"full_name\": \"Jane Admin\",\n  \"password\": \"choose-a-password\"\n}" }
           }
         }
       ]
