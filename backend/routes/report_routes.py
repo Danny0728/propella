@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Depends
 
-from auth import require_permission, get_current_user
+from auth import require_permission, get_visible_user_ids
 from database import (
     users, meetings, deals, call_logs,
     payroll, attendance, activity_logs,
@@ -42,10 +42,12 @@ async def user_report(
     current_user: dict = Depends(require_permission("view_reports")),
 ):
     org_id = current_user["org_id"]
+    if user_id not in await get_visible_user_ids(current_user):
+        raise HTTPException(404, "User not found")
     now = datetime.utcnow()
     start, end = _date_range(period, month or now.month, year or now.year)
 
-    target = await users.find_one({"_id": user_id, "org_id": org_id}, {"password_hash": 0})
+    target = await users.find_one({"_id": user_id, "org_id": org_id}, {"password_hash": 0, "profile_picture": 0})
     if not target:
         raise HTTPException(404, "User not found")
     target["id"] = target.pop("_id")
@@ -56,7 +58,10 @@ async def user_report(
     meetings_completed = await meetings.count_documents({**meeting_base, "status": "completed"})
 
     # Deals
-    deals_closed = await deals.count_documents({"org_id": org_id, "agent_id": user_id, "status": "closed"})
+    deals_closed = await deals.count_documents({
+        "org_id": org_id, "agent_id": user_id, "status": "closed",
+        "closed_at": {"$gte": start, "$lt": end},
+    })
     comm_pipeline = [
         {"$match": {"org_id": org_id, "agent_id": user_id, "status": "closed",
                     "closed_at": {"$gte": start, "$lt": end}}},

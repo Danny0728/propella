@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { can } from '../utils/roles';
-import api from '../utils/api';
+import api, { errorMessage } from '../utils/api';
 import { FileText, Download, BarChart3 } from 'lucide-react';
 
 export default function Reports() {
@@ -22,7 +22,7 @@ export default function Reports() {
         .then(r => setUsersList(r.data))
         .catch(() => toast.error('Failed to load users'));
     }
-  }, [canView]);
+  }, [canView, toast]);
 
   if (!canView) {
     return (
@@ -44,7 +44,7 @@ export default function Reports() {
       );
       setReport(res.data);
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Error loading report');
+      toast.error(errorMessage(err, 'Error loading report'));
     } finally {
       setLoading(false);
     }

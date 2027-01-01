@@ -20,7 +20,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    // A 401 from the login form is a wrong password, not an expired session
+    const isLogin = error.config?.url === '/api/auth/login';
+    if (error.response?.status === 401 && !isLogin) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       window.location.href = '/login';
@@ -28,5 +30,14 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+// Readable message from a failed request. Validation errors arrive as a list, not a string.
+export function errorMessage(err, fallback = 'Something went wrong') {
+  const detail = err.response?.data?.detail;
+  if (Array.isArray(detail)) {
+    return detail.map((d) => `${d.loc?.[d.loc.length - 1]}: ${d.msg}`).join(', ') || fallback;
+  }
+  return typeof detail === 'string' ? detail : fallback;
+}
 
 export default api;

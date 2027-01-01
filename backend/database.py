@@ -5,7 +5,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
-DB_NAME = os.getenv("DB_NAME", "propella")
+# MONGO_DB is the older name for the same setting
+DB_NAME = os.getenv("DB_NAME") or os.getenv("MONGO_DB") or "propella"
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]

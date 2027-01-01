@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { CheckCircle, XCircle, Info, X } from 'lucide-react';
 
 const ToastContext = createContext(null);
@@ -28,12 +28,13 @@ export function ToastProvider({ children }) {
     return id;
   }, []);
 
-  const toast = {
+  // Stable identity, so effects that depend on toast do not rerun on every render
+  const toast = useMemo(() => ({
     show: showToast,
     success: (message, duration) => showToast(message, 'success', duration),
     error: (message, duration) => showToast(message, 'error', duration),
     info: (message, duration) => showToast(message, 'info', duration),
-  };
+  }), [showToast]);
 
   return (
     <ToastContext.Provider value={toast}>

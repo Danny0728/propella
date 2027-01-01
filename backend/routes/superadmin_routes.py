@@ -1,12 +1,26 @@
+import asyncio
+import logging
+import uuid
 from datetime import datetime, timedelta
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends
 
 from database import organizations, org_invitations, users
-from auth import require_superadmin, generate_invite_token, effective_permissions
+from auth import require_superadmin, generate_invite_token
 from email_service import send_org_invite
 from models import OrgCreate, OrgUpdate
 
 router = APIRouter(prefix="/api/superadmin", tags=["superadmin"])
+logger = logging.getLogger(__name__)
+
+
+async def _send_invite(*args) -> bool:
+    """The email client blocks, so run it in a thread. Returns False if sending failed."""
+    try:
+        await asyncio.to_thread(send_org_invite, *args)
+        return True
+    except Exception:
+        logger.exception("Could not send the org invite email")
+        return False
 
 
 def _serialize(doc: dict) -> dict:
@@ -22,10 +36,12 @@ async def create_org(body: OrgCreate, _=Depends(require_superadmin)):
     existing = await organizations.find_one({"slug": slug})
     if existing:
         raise HTTPException(400, "An organization with this name already exists")
+    if await users.find_one({"email": body.admin_email}):
+        raise HTTPException(400, "The admin email already belongs to an account")
 
     now = datetime.utcnow().isoformat()
     org = {
-        "_id": __import__("uuid").uuid4().__str__(),
+        "_id": str(uuid.uuid4()),
         "name": body.name,
         "slug": slug,
         "billing_email": body.billing_email,
@@ -40,7 +56,7 @@ async def create_org(body: OrgCreate, _=Depends(require_superadmin)):
 
     raw_token, token_hash = generate_invite_token()
     invite = {
-        "_id": __import__("uuid").uuid4().__str__(),
+        "_id": str(uuid.uuid4()),
         "org_id": org["_id"],
         "email": body.admin_email,
         "token_hash": token_hash,
@@ -51,9 +67,12 @@ async def create_org(body: OrgCreate, _=Depends(require_superadmin)):
     }
     await org_invitations.insert_one(invite)
 
-    send_org_invite(body.admin_email, body.name, raw_token, invite["_id"])
-
-    return {"message": "Organization created and invite sent", "org_id": org["_id"]}
+    sent = await _send_invite(body.admin_email, body.name, raw_token, invite["_id"])
+    message = (
+        "Organization created and invite sent" if sent
+        else "Organization created, but the invite email failed. Use Resend Invite to try again."
+    )
+    return {"message": message, "org_id": org["_id"], "invite_sent": sent}
 
 
 @router.get("/orgs")
@@ -92,6 +111,8 @@ async def resend_invite(org_id: str, _=Depends(require_superadmin)):
     org = await organizations.find_one({"_id": org_id})
     if not org:
         raise HTTPException(404, "Organization not found")
+    if await users.find_one({"email": org["admin_email"]}):
+        raise HTTPException(400, "This admin has already activated their account")
 
     await org_invitations.update_many(
         {"org_id": org_id, "status": "pending"},
@@ -101,7 +122,7 @@ async def resend_invite(org_id: str, _=Depends(require_superadmin)):
     raw_token, token_hash = generate_invite_token()
     now = datetime.utcnow().isoformat()
     invite = {
-        "_id": __import__("uuid").uuid4().__str__(),
+        "_id": str(uuid.uuid4()),
         "org_id": org_id,
         "email": org["admin_email"],
         "token_hash": token_hash,
@@ -111,7 +132,8 @@ async def resend_invite(org_id: str, _=Depends(require_superadmin)):
         "created_at": now,
     }
     await org_invitations.insert_one(invite)
-    send_org_invite(org["admin_email"], org["name"], raw_token, invite["_id"])
+    if not await _send_invite(org["admin_email"], org["name"], raw_token, invite["_id"]):
+        raise HTTPException(502, "The invite email could not be sent. Check the email settings.")
     return {"message": "Invite resent"}
 
 

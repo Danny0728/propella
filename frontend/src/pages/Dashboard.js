@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { can } from '../utils/roles';
 import api from '../utils/api';
-import { FileText, Users, Handshake, DollarSign, TrendingUp, Clock } from 'lucide-react';
+import { FileText, Handshake, TrendingUp, Clock } from 'lucide-react';
 
 function StatCard({ icon: Icon, label, value, sub, color = 'indigo' }) {
   const colors = {
@@ -34,24 +33,19 @@ const STATUS_COLORS = {
 export default function Dashboard() {
   const { user } = useAuth();
   const [leads, setLeads] = useState([]);
+  const [summary, setSummary] = useState({ total: 0, by_status: {} });
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api.get('/api/leads?limit=200')
-      .then((r) => setLeads(r.data))
-      .catch(() => {})
+    Promise.all([api.get('/api/leads?limit=8'), api.get('/api/leads/summary')])
+      .then(([recent, counts]) => { setLeads(recent.data.leads); setSummary(counts.data); })
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, []);
 
-  const total = leads.length;
-  const won   = leads.filter((l) => l.status === 'new' || l.status === 'won').length;
-  const active = leads.filter((l) => !['won','lost'].includes(l.status)).length;
-
-  // Group by status for pipeline bar
-  const byStatus = leads.reduce((acc, l) => {
-    acc[l.status] = (acc[l.status] || 0) + 1;
-    return acc;
-  }, {});
+  const { total, by_status: byStatus } = summary;
+  const active = total - (byStatus.won || 0) - (byStatus.lost || 0);
 
   const greetingName = user?.full_name?.split(' ')[0] || 'there';
   const hour = new Date().getHours();
@@ -71,14 +65,16 @@ export default function Dashboard() {
         <div className="flex justify-center py-20">
           <div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin" />
         </div>
+      ) : failed ? (
+        <p className="text-red-400 text-sm">Could not load your leads. Refresh to try again.</p>
       ) : (
         <>
           {/* Stats */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard icon={FileText}   label="Total Leads"   value={total}  color="indigo" />
             <StatCard icon={TrendingUp} label="Active"        value={active} color="green"  />
-            <StatCard icon={Handshake}  label="Won"           value={leads.filter(l => l.status === 'won').length} color="yellow" />
-            <StatCard icon={Clock}      label="Callbacks"     value={leads.filter(l => l.status === 'callback').length} color="purple" />
+            <StatCard icon={Handshake}  label="Won"           value={byStatus.won || 0} color="yellow" />
+            <StatCard icon={Clock}      label="Callbacks"     value={byStatus.callback || 0} color="purple" />
           </div>
 
           {/* Pipeline breakdown */}
@@ -114,7 +110,7 @@ export default function Dashboard() {
               <p className="text-gray-600 text-sm text-center py-6">No leads yet.</p>
             ) : (
               <div className="space-y-2">
-                {leads.slice(0, 8).map((lead) => (
+                {leads.map((lead) => (
                   <div key={lead.id} className="flex items-center justify-between py-2 border-b border-gray-800 last:border-0">
                     <div>
                       <p className="text-sm text-white font-medium">{lead.name || lead.phone || 'Unnamed'}</p>

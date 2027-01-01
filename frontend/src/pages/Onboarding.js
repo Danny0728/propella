@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import api from '../utils/api';
+import api, { errorMessage } from '../utils/api';
 import { CheckCircle, Eye, EyeOff } from 'lucide-react';
 
 export default function Onboarding() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { startSession } = useAuth();
 
   const invitationId = params.get('id');
   const token = params.get('token');
@@ -47,12 +47,11 @@ export default function Onboarding() {
         full_name: form.full_name,
         password: form.password,
       });
-      localStorage.setItem('token', res.data.token);
-      localStorage.setItem('user', JSON.stringify(res.data.user));
+      startSession(res.data);
       setStep('done');
       setTimeout(() => navigate('/'), 1500);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Something went wrong');
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../utils/api';
+import api, { errorMessage } from '../utils/api';
 import { useToast } from '../contexts/ToastContext';
 import { Plus, RefreshCw, Users, CheckCircle, XCircle } from 'lucide-react';
 
@@ -14,10 +14,10 @@ function OrgModal({ onClose, onSaved }) {
     e.preventDefault();
     setLoading(true);
     try {
-      await api.post('/api/superadmin/orgs', { ...form, max_users: Number(form.max_users) });
-      onSaved();
+      const res = await api.post('/api/superadmin/orgs', { ...form, max_users: Number(form.max_users) });
+      onSaved(res.data);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to create org');
+      setError(errorMessage(err, 'Failed to create org'));
     } finally {
       setLoading(false);
     }
@@ -84,21 +84,27 @@ export default function SuperadminPanel() {
     try {
       const res = await api.get('/api/superadmin/orgs');
       setOrgs(res.data);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to load organizations'));
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => { fetchOrgs(); }, []);
+  useEffect(() => { fetchOrgs(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const resendInvite = async (orgId) => {
-    await api.post(`/api/superadmin/orgs/${orgId}/resend-invite`);
-    toast.success('Invite resent');
+    try {
+      await api.post(`/api/superadmin/orgs/${orgId}/resend-invite`);
+      toast.success('Invite resent');
+    } catch (err) { toast.error(errorMessage(err, 'Could not resend the invite')); }
   };
 
   const toggleActive = async (org) => {
-    await api.put(`/api/superadmin/orgs/${org.id}`, { is_active: !org.is_active });
-    fetchOrgs();
+    try {
+      await api.put(`/api/superadmin/orgs/${org.id}`, { is_active: !org.is_active });
+      fetchOrgs();
+    } catch (err) { toast.error(errorMessage(err, 'Could not update the organization')); }
   };
 
   return (
@@ -166,7 +172,11 @@ export default function SuperadminPanel() {
       {showModal && (
         <OrgModal
           onClose={() => setShowModal(false)}
-          onSaved={() => { setShowModal(false); fetchOrgs(); }}
+          onSaved={(res) => {
+            setShowModal(false);
+            toast[res.invite_sent ? 'success' : 'error'](res.message);
+            fetchOrgs();
+          }}
         />
       )}
     </div>
