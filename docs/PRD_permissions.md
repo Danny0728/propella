@@ -137,16 +137,16 @@ Admin can grant additional permissions to any user via the Admin Panel:
 | `view_own_payroll` | Own payroll record |
 | `view_team_payroll` | Team payroll |
 | `view_payroll` | All payroll (HR) |
-| `manage_payroll` | Generate payroll records |
+| `manage_payroll` | Generate payroll records and view everyone's payslips |
 | `view_attendance` | Attendance records |
 | `view_activity` | Activity/hours logs |
 | `view_location` | Location tracking |
 | `manage_incentives` | Create incentive requests |
 | `approve_incentives` | Approve/reject incentives |
 | `view_reports` | View scoped reports |
-| `view_deals` | View deals |
+| `view_deals` | View deals for leads owned by their team |
 | `manage_deals` | Create/update deals |
-| `view_properties` | View property inventory |
+| `view_properties` | View property inventory. Anyone with `add_lead` or `add_meeting` can also read it, to pick a unit |
 | `manage_properties` | Create/update properties |
 | `manage_users` | Create/edit/deactivate users |
 | `manage_config` | Update org settings |

@@ -1,19 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import api from '../utils/api';
-import { ScrollText, Shield, Filter } from 'lucide-react';
+import { useToast } from '../contexts/ToastContext';
+import { can } from '../utils/roles';
+import api, { errorMessage } from '../utils/api';
+import { ScrollText, Shield } from 'lucide-react';
 
 export default function AuditLogs() {
   const { user } = useAuth();
+  const toast = useToast();
+  const canView = can.viewAuditLogs(user);
   const [logs, setLogs] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [entityFilter, setEntityFilter] = useState('');
   const [page, setPage] = useState(0);
 
-  useEffect(() => { load(); }, [entityFilter, page]);
-
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       const params = new URLSearchParams();
       params.set('skip', page * 50);
@@ -22,13 +24,15 @@ export default function AuditLogs() {
       const res = await api.get(`/api/audit-logs?${params}`);
       setLogs(res.data.logs);
       setTotal(res.data.total);
-    } catch (err) { console.error(err); }
+    } catch (err) { toast.error(errorMessage(err, 'Could not load audit logs')); }
     finally { setLoading(false); }
-  };
+  }, [entityFilter, page, toast]);
 
-  if (!['admin','toplevman'].includes(user?.role)) return <div className="glass rounded-xl p-8 text-center"><Shield className="w-12 h-12 text-dark-500 mx-auto mb-3" /><p className="text-dark-400">Admin access required</p></div>;
+  useEffect(() => { if (canView) load(); }, [canView, load]);
 
-  const entityTypes = ['lead', 'user', 'property', 'meeting', 'deal', 'payroll', 'config'];
+  if (!canView) return <div className="glass rounded-xl p-8 text-center"><Shield className="w-12 h-12 text-dark-500 mx-auto mb-3" /><p className="text-dark-400">Admin access required</p></div>;
+
+  const entityTypes = ['lead', 'user', 'property', 'meeting', 'deal', 'payroll', 'incentive', 'config'];
 
   return (
     <div className="space-y-4">
@@ -63,10 +67,10 @@ export default function AuditLogs() {
                     <span className={`px-2 py-0.5 rounded text-xs font-medium ${
                       log.action === 'create' ? 'bg-green-500/10 text-green-400' :
                       log.action === 'update' ? 'bg-blue-500/10 text-blue-400' :
-                      log.action === 'soft_delete' ? 'bg-red-500/10 text-red-400' :
+                      ['archive', 'delete', 'deactivate'].includes(log.action) ? 'bg-red-500/10 text-red-400' :
                       log.action === 'restore' ? 'bg-purple-500/10 text-purple-400' :
                       'bg-dark-500/10 text-dark-300'
-                    }`}>{log.action}</span>
+                    }`}>{log.action.replace('_', ' ')}</span>
                   </td>
                   <td className="py-3 px-4 text-dark-300 capitalize">{log.entity_type}</td>
                   <td className="py-3 px-4 text-dark-400 text-xs max-w-xs truncate">

@@ -53,17 +53,17 @@ async def user_report(
     target["id"] = target.pop("_id")
 
     # Meetings
-    meeting_base = {"org_id": org_id, "agent_id": user_id, "meeting_date": {"$gte": start, "$lt": end}}
+    meeting_base = {"org_id": org_id, "agent_id": user_id, "is_deleted": False, "meeting_date": {"$gte": start, "$lt": end}}
     meetings_total = await meetings.count_documents(meeting_base)
     meetings_completed = await meetings.count_documents({**meeting_base, "status": "completed"})
 
     # Deals
     deals_closed = await deals.count_documents({
-        "org_id": org_id, "agent_id": user_id, "status": "closed",
+        "org_id": org_id, "agent_id": user_id, "is_deleted": False, "status": "closed",
         "closed_at": {"$gte": start, "$lt": end},
     })
     comm_pipeline = [
-        {"$match": {"org_id": org_id, "agent_id": user_id, "status": "closed",
+        {"$match": {"org_id": org_id, "agent_id": user_id, "is_deleted": False, "status": "closed",
                     "closed_at": {"$gte": start, "$lt": end}}},
         {"$group": {"_id": None, "total": {"$sum": "$commission_amount"}}},
     ]

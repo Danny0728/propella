@@ -8,12 +8,15 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
+from audit import log_audit, log_update
 from auth import get_current_user, get_visible_user_ids, require_permission, require_role
 from database import leads, org_config, users as users_col
 from models import (
     ActivityLogEntry, LeadAssignRequest, LeadCreate, LeadUpdate, parse_budget,
 )
 from phone_utils import normalize_phone
+from routes.deal_routes import open_deal_for_won_lead
+from routes.property_routes_v2 import require_unit
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
 
@@ -34,7 +37,7 @@ def _can(user: dict, permission: str) -> bool:
     return permission in user.get("permissions", [])
 
 
-async def _visible_leads_query(user: dict, deleted: bool = False) -> dict:
+async def visible_leads_query(user: dict, deleted: bool = False) -> dict:
     """
     Admins see every lead in the org. Everyone else sees leads assigned to
     their subtree, plus unassigned leads created in it (e.g. uploads).
@@ -51,8 +54,8 @@ async def _visible_leads_query(user: dict, deleted: bool = False) -> dict:
     return query
 
 
-async def _get_visible_lead(lead_id: str, user: dict, deleted: bool = False) -> dict:
-    query = await _visible_leads_query(user, deleted)
+async def get_visible_lead(lead_id: str, user: dict, deleted: bool = False) -> dict:
+    query = await visible_leads_query(user, deleted)
     lead = await leads.find_one({**query, "_id": lead_id})
     if not lead:
         raise HTTPException(404, "Lead not found")
@@ -128,9 +131,14 @@ async def create_lead(
             raise HTTPException(403, "You can only create leads for yourself")
         await _check_assignees(current_user, [assignee])
 
+    fields = body.model_dump()
+    if body.property_interest_id:
+        unit = await require_unit(current_user["org_id"], body.property_interest_id)
+        fields["property_interest"] = unit["label"]
+
     now = _now()
     doc = _new_lead(current_user, now, **{
-        **body.model_dump(),
+        **fields,
         "phone": phone,
         "assigned_to": assignee,
         "assignment_history": [_history(assignee, current_user["_id"], now)],
@@ -138,6 +146,10 @@ async def create_lead(
     if doc["status"] == "not_picked":
         doc.update(churn_status="holding", churn_date=now)
     await leads.insert_one(doc)
+    await log_audit(current_user, "create", "lead", doc["_id"],
+                    new={"name": doc["name"], "status": doc["status"], "assigned_to": assignee})
+    if doc["status"] == "won":
+        await open_deal_for_won_lead(doc, current_user)
     return _safe(doc)
 
 
@@ -154,7 +166,7 @@ async def list_leads(
     limit: int = Query(50, ge=1, le=500),
     current_user: dict = Depends(get_current_user),
 ):
-    filters: list = [await _visible_leads_query(current_user, deleted=include_deleted)]
+    filters: list = [await visible_leads_query(current_user, deleted=include_deleted)]
     if status:
         filters.append({"status": status})
     if assigned_to:
@@ -180,7 +192,7 @@ async def list_leads(
 async def lead_summary(current_user: dict = Depends(get_current_user)):
     """Lead counts by status, for the dashboard."""
     rows = await leads.aggregate([
-        {"$match": await _visible_leads_query(current_user)},
+        {"$match": await visible_leads_query(current_user)},
         {"$group": {"_id": "$status", "count": {"$sum": 1}}},
     ]).to_list(None)
     by_status = {r["_id"]: r["count"] for r in rows}
@@ -189,7 +201,7 @@ async def lead_summary(current_user: dict = Depends(get_current_user)):
 
 @router.get("/occupations")
 async def list_occupations(current_user: dict = Depends(get_current_user)):
-    values = await leads.distinct("occupation", await _visible_leads_query(current_user))
+    values = await leads.distinct("occupation", await visible_leads_query(current_user))
     return {"occupations": sorted(v for v in values if v)}
 
 
@@ -227,7 +239,7 @@ async def assign_leads(
             raise HTTPException(400, "Select at least one user")
         await _check_assignees(current_user, user_ids)
 
-    query = await _visible_leads_query(current_user)
+    query = await visible_leads_query(current_user)
     if await leads.count_documents({**query, "_id": {"$in": lead_ids}}) != len(lead_ids):
         raise HTTPException(404, "Some of the selected leads were not found")
 
@@ -244,6 +256,7 @@ async def assign_leads(
                 "$push": {"assignment_history": _history(assignee, current_user["_id"], now)},
             },
         )
+        await log_audit(current_user, "assign", "lead", lead_id, new={"assigned_to": assignee})
     return {"message": f"Assigned {len(lead_ids)} leads"}
 
 
@@ -284,6 +297,8 @@ async def process_rechurn(current_user: dict = Depends(require_role("admin"))):
                 "$push": {"assignment_history": _history(assignee, current_user["_id"], now)},
             },
         )
+        await log_audit(current_user, "rechurn", "lead", lead["_id"],
+                        old={"assigned_to": lead.get("assigned_to")}, new={"assigned_to": assignee})
         count += 1
     if not count:
         return {"message": "No other active executives to take these leads", "count": 0}
@@ -367,6 +382,7 @@ async def bulk_upload(
 
     if docs:
         await leads.insert_many(docs)
+        await log_audit(current_user, "upload", "lead", details=f"{len(docs)} leads from {file.filename}")
     message = f"Uploaded {len(docs)} leads"
     if skipped:
         message += f", skipped {skipped} without a valid phone number"
@@ -377,7 +393,7 @@ async def bulk_upload(
 
 @router.get("/{lead_id}")
 async def get_lead(lead_id: str, current_user: dict = Depends(get_current_user)):
-    return _safe(await _get_visible_lead(lead_id, current_user))
+    return _safe(await get_visible_lead(lead_id, current_user))
 
 
 @router.put("/{lead_id}")
@@ -386,7 +402,7 @@ async def update_lead(
     body: LeadUpdate,
     current_user: dict = Depends(get_current_user),
 ):
-    lead = await _get_visible_lead(lead_id, current_user)
+    lead = await get_visible_lead(lead_id, current_user)
 
     # These may be cleared; for the other fields null means "leave alone"
     clearable = {"assigned_to", "budget", "property_interest_id"}
@@ -401,6 +417,12 @@ async def update_lead(
         update["phone"] = _valid_phone(update["phone"])
         if not update["phone"]:
             raise HTTPException(400, "A valid phone number is required")
+
+    unit_id = update.get("property_interest_id")
+    if unit_id and unit_id == lead.get("property_interest_id"):
+        update.pop("property_interest", None)  # the label belongs to the unit
+    elif unit_id:
+        update["property_interest"] = (await require_unit(current_user["org_id"], unit_id))["label"]
 
     now = _now()
     change: dict = {"$set": update}
@@ -422,6 +444,9 @@ async def update_lead(
 
     update["updated_at"] = now
     await leads.update_one({"_id": lead_id}, change)
+    await log_update(current_user, "lead", lead, update)
+    if update.get("status") == "won" and lead.get("status") != "won":
+        await open_deal_for_won_lead({**lead, **update}, current_user)
     return {"message": "Lead updated"}
 
 
@@ -440,21 +465,24 @@ async def delete_lead(
     if permanent:
         if not _can(current_user, "manage_users"):
             raise HTTPException(403, "Only admins can permanently delete leads")
-        await _get_visible_lead(lead_id, current_user, deleted=True)
+        lead = await get_visible_lead(lead_id, current_user, deleted=True)
         await leads.delete_one({"_id": lead_id})
+        await log_audit(current_user, "delete", "lead", lead_id, details=lead.get("name", ""))
         return {"message": "Lead permanently deleted"}
 
     _require_archive_permission(current_user)
-    await _get_visible_lead(lead_id, current_user)
+    await get_visible_lead(lead_id, current_user)
     await leads.update_one({"_id": lead_id}, {"$set": {"is_deleted": True, "updated_at": _now()}})
+    await log_audit(current_user, "archive", "lead", lead_id)
     return {"message": "Lead archived"}
 
 
 @router.post("/{lead_id}/restore")
 async def restore_lead(lead_id: str, current_user: dict = Depends(get_current_user)):
     _require_archive_permission(current_user)
-    await _get_visible_lead(lead_id, current_user, deleted=True)
+    await get_visible_lead(lead_id, current_user, deleted=True)
     await leads.update_one({"_id": lead_id}, {"$set": {"is_deleted": False, "updated_at": _now()}})
+    await log_audit(current_user, "restore", "lead", lead_id)
     return {"message": "Lead restored"}
 
 
@@ -466,7 +494,7 @@ async def add_activity(
 ):
     if not body.notes.strip():
         raise HTTPException(400, "Note cannot be empty")
-    await _get_visible_lead(lead_id, current_user)
+    await get_visible_lead(lead_id, current_user)
 
     now = _now()
     entry = {
@@ -491,7 +519,7 @@ async def add_activity(
 @router.get("/{lead_id}/timeline")
 async def lead_timeline(lead_id: str, current_user: dict = Depends(get_current_user)):
     """Assignments and notes, newest first."""
-    lead = await _get_visible_lead(lead_id, current_user)
+    lead = await get_visible_lead(lead_id, current_user)
     history = lead.get("assignment_history", [])
     people = await users_col.find(
         {"_id": {"$in": [h["user_id"] for h in history]}, "org_id": current_user["org_id"]},

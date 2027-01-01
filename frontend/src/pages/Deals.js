@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import api from '../utils/api';
-import { Plus, Briefcase, DollarSign, Check, X } from 'lucide-react';
+import { can } from '../utils/roles';
+import api, { errorMessage } from '../utils/api';
+import UnitSelect from '../components/UnitSelect';
+import { Plus, Briefcase, Check, Edit2, X } from 'lucide-react';
 
 const STATUS_COLORS = {
   pending: 'bg-yellow-500/10 text-yellow-400',
@@ -13,10 +15,10 @@ const STATUS_COLORS = {
 export default function Deals() {
   const { user } = useAuth();
   const toast = useToast();
-  const isAdmin = ['admin','toplevman'].includes(user?.role);
+  const canManage = can.manageDeals(user);
   const [deals, setDeals] = useState([]);
   const [leads, setLeads] = useState([]);
-  const [properties, setProperties] = useState([]);
+  const [closed, setClosed] = useState({ count: 0, value: 0, commission: 0 });
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -24,18 +26,17 @@ export default function Deals() {
 
   const load = useCallback(async () => {
     try {
-      const [dealRes, leadRes, propRes] = await Promise.all([
-        api.get('/api/deals'),
-        api.get('/api/leads?limit=200'),
-        api.get('/api/properties?limit=200')
+      const [dealRes, leadRes] = await Promise.all([
+        api.get('/api/deals?limit=500'),
+        canManage ? api.get('/api/leads?limit=500&assigned=true') : { data: { leads: [] } }
       ]);
       setDeals(dealRes.data.deals);
       setTotal(dealRes.data.total);
       setLeads(leadRes.data.leads);
-      setProperties(propRes.data.properties);
-    } catch (err) { console.error(err); }
+      setClosed(dealRes.data.closed);
+    } catch (err) { toast.error(errorMessage(err, 'Could not load deals')); }
     finally { setLoading(false); }
-  }, []);
+  }, [canManage, toast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -45,34 +46,43 @@ export default function Deals() {
     try {
       await api.post('/api/deals', data);
       setShowForm(false); setForm({ lead_id: '', property_id: '', deal_value: '', notes: '' }); load();
-    } catch (err) { toast.error(err.response?.data?.detail || 'Error'); }
+    } catch (err) { toast.error(errorMessage(err, 'Could not create the deal')); }
   };
 
-  const handleClose = async (id) => {
-    if (!window.confirm('Mark this deal as CLOSED?')) return;
-    try { await api.put(`/api/deals/${id}`, { status: 'closed' }); load(); }
-    catch (err) { toast.error('Error'); }
+  const change = async (request) => {
+    try { await request(); load(); }
+    catch (err) { toast.error(errorMessage(err, 'Could not update the deal')); }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Permanently archive this deal? This cannot be undone easily.')) return;
-    try { await api.delete(`/api/deals/${id}`); load(); }
-    catch(e) { toast.error('Error archiving deal'); }
+  const handleClose = (deal) => {
+    if (!window.confirm(`Close this deal at $${deal.deal_value.toLocaleString()}? This cannot be changed later.`)) return;
+    change(() => api.put(`/api/deals/${deal.id}`, { status: 'closed' }));
   };
 
-  const handleCancel = async (id) => {
+  const handleCancel = (id) => {
     if (!window.confirm('Cancel this deal?')) return;
-    try { await api.put(`/api/deals/${id}`, { status: 'cancelled' }); load(); }
-    catch (err) { toast.error('Error'); }
+    change(() => api.put(`/api/deals/${id}`, { status: 'cancelled' }));
   };
 
-  const selectProperty = (propId) => {
-    const prop = properties.find(p => p.id === propId);
-    setForm({ ...form, property_id: propId, deal_value: prop?.value?.toString() || form.deal_value });
+  const handleDelete = (id) => {
+    if (!window.confirm('Archive this deal? It will no longer count towards pay.')) return;
+    change(() => api.delete(`/api/deals/${id}`));
   };
+
+  const handleSetValue = (deal) => {
+    const answer = window.prompt('Deal value (USD)', deal.deal_value || '');
+    if (answer === null) return;
+    const value = Number(answer.replace(/,/g, ''));
+    if (!(value > 0)) { toast.error('Enter an amount above 0'); return; }
+    change(() => api.put(`/api/deals/${deal.id}`, { deal_value: value }));
+  };
+
+  const selectUnit = (unit) => setForm({
+    ...form, property_id: unit?.id || '', deal_value: unit?.price_usd ? String(unit.price_usd) : form.deal_value,
+  });
 
   const getCommissionTimer = (deal) => {
-    if (!deal.commission_due_date) return null;
+    if (!deal.commission_due_date || deal.status === 'cancelled') return null;
     const due = new Date(deal.commission_due_date);
     const now = new Date();
     const daysLeft = Math.ceil((due - now) / 86400000);
@@ -82,20 +92,17 @@ export default function Deals() {
     return { label: Math.ceil(daysLeft/30) + ' months left', color: 'text-green-400' };
   };
 
-  const totalValue = deals.filter(d => d.status === 'closed').reduce((s, d) => s + (d.deal_value || 0), 0);
-  const totalCommission = deals.filter(d => d.status === 'closed').reduce((s, d) => s + (d.commission_amount || 0), 0);
-
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div><h3 className="text-xl font-bold text-white">Deals ({total})</h3><p className="text-dark-400 text-sm">Track deals and commissions</p></div>
-        <button onClick={() => setShowForm(true)} className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 font-medium rounded-lg text-sm"><Plus className="w-4 h-4" />New Deal</button>
+        {canManage && <button onClick={() => setShowForm(true)} className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 font-medium rounded-lg text-sm"><Plus className="w-4 h-4" />New Deal</button>}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-white">${totalValue.toLocaleString()}</div><div className="text-sm text-dark-400">Closed Deal Value</div></div>
-        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-green-400">${totalCommission.toLocaleString()}</div><div className="text-sm text-dark-400">Total Commission</div></div>
-        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-white">{deals.filter(d => d.status === 'closed').length}</div><div className="text-sm text-dark-400">Closed Deals</div></div>
+        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-white">${closed.value.toLocaleString()}</div><div className="text-sm text-dark-400">Closed Deal Value</div></div>
+        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-green-400">${closed.commission.toLocaleString()}</div><div className="text-sm text-dark-400">Total Commission</div></div>
+        <div className="glass rounded-xl p-4"><div className="text-2xl font-bold text-white">{closed.count}</div><div className="text-sm text-dark-400">Closed Deals</div></div>
       </div>
 
       {loading ? <div className="flex justify-center h-32"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500"></div></div> :
@@ -118,13 +125,14 @@ export default function Deals() {
                   {(() => { const t = getCommissionTimer(d); return t ? <span className={`font-medium ${t.color}`}>⏱ Commission due: {t.label}</span> : null; })()}
                 </div>
               </div>
-              {isAdmin && (
+              {canManage && (
                 <div className="flex gap-2">
                   {d.status === 'pending' && <>
-                    <button onClick={() => handleClose(d.id)} className="px-3 py-1.5 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded text-xs flex items-center gap-1"><Check className="w-3 h-3" />Close Deal</button>
+                    <button onClick={() => handleSetValue(d)} className="px-3 py-1.5 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 rounded text-xs flex items-center gap-1"><Edit2 className="w-3 h-3" />Set Value</button>
+                    <button onClick={() => handleClose(d)} className="px-3 py-1.5 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded text-xs flex items-center gap-1"><Check className="w-3 h-3" />Close Deal</button>
                     <button onClick={() => handleCancel(d.id)} className="px-3 py-1.5 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded text-xs flex items-center gap-1"><X className="w-3 h-3" />Cancel</button>
                   </>}
-                  <button onClick={() => handleDelete(d.id)} className="px-3 py-1.5 bg-dark-700 text-dark-300 hover:bg-dark-600 rounded text-xs flex items-center gap-1"><X className="w-3 h-3" />Delete</button>
+                  <button onClick={() => handleDelete(d.id)} className="px-3 py-1.5 bg-dark-700 text-dark-300 hover:bg-dark-600 rounded text-xs flex items-center gap-1"><X className="w-3 h-3" />Archive</button>
                 </div>
               )}
             </div>
@@ -141,7 +149,7 @@ export default function Deals() {
             </div>
             <form onSubmit={handleSubmit} className="p-5 space-y-4">
               <div><label className="block text-sm text-dark-300 mb-1">Lead *</label><select value={form.lead_id} onChange={e => setForm({...form, lead_id: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Lead</option>{leads.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>
-              <div><label className="block text-sm text-dark-300 mb-1">Property *</label><select value={form.property_id} onChange={e => selectProperty(e.target.value)} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm"><option value="">Select Property</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name} - ${p.value?.toLocaleString()}</option>)}</select></div>
+              <div><label className="block text-sm text-dark-300 mb-1">Property *</label><UnitSelect value={form.property_id} onChange={selectUnit} required /></div>
               <div><label className="block text-sm text-dark-300 mb-1">Deal Value (USD) *</label><input type="number" value={form.deal_value} onChange={e => setForm({...form, deal_value: e.target.value})} required className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
               <div><label className="block text-sm text-dark-300 mb-1">Notes</label><textarea value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm resize-none h-16" /></div>
               <div className="flex gap-3"><button type="button" onClick={() => setShowForm(false)} className="flex-1 py-2.5 bg-dark-800 text-dark-300 rounded-lg text-sm">Cancel</button><button type="submit" className="flex-1 py-2.5 bg-primary-500 hover:bg-primary-600 text-dark-900 rounded-lg text-sm font-medium">Create Deal</button></div>

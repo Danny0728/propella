@@ -1,116 +1,130 @@
 import uuid
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Response
 from typing import Optional
 
+from audit import log_audit
 from database import (
-    payroll, attendance, activity_logs,
-    location_tracking, incentives, users as users_col,
-    org_config, exchange_rates,
+    payroll, attendance, activity_logs, meetings, deals,
+    location_tracking, incentives, users as users_col, org_config,
 )
-from auth import get_current_user, require_permission
+from auth import get_current_user, get_visible_user_ids, require_permission
 from models import PayrollGenerate, LocationPing, HeartbeatRequest, IncentiveCreate, IncentiveApprove
+from payslip import render_payslip
+from routes.config_routes import DEFAULT_CONFIG
 
 router = APIRouter(prefix="/api/hr", tags=["hr"])
 
 
-def _require_hr_permission(perm: str):
-    return require_permission(perm)
-
-
 # ---- Payroll -------------------------------------------------------------
+# Payouts are set in rupees. Commissions and incentives are in dollars, so they
+# are converted at the organization's rate, which is kept on the payslip.
 
 @router.post("/payroll/generate")
 async def generate_payroll(
     body: PayrollGenerate,
     current_user: dict = Depends(require_permission("manage_payroll")),
 ):
+    """Create or refresh the month's payslips for active executives."""
     org_id = current_user["org_id"]
-    config = await org_config.find_one({"org_id": org_id})
-    if not config:
-        raise HTTPException(404, "Org config not found")
+    period = f"{body.year}-{body.month:02d}"
+    if period > datetime.utcnow().strftime("%Y-%m"):
+        raise HTTPException(400, "Payroll cannot be generated for a future month")
+    next_period = f"{body.year + body.month // 12}-{body.month % 12 + 1:02d}"
+    previous = (body.year - 1, 12) if body.month == 1 else (body.year, body.month - 1)
+    in_period = {"$gte": f"{period}-01", "$lt": f"{next_period}-01"}
 
-    target_month = body.month
-    target_year = body.year
-    base_payout = config.get("base_payout_per_meeting", 500)
-    bonus_payout = config.get("bonus_payout_above_target", 1000)
-    target_meetings = config.get("monthly_target_meetings", 8)
-    commission_pct = config.get("commission_percentage", 1.0)
+    config = {**DEFAULT_CONFIG, **(await org_config.find_one({"org_id": org_id}) or {})}
+    target = config["monthly_target_meetings"]
+    rate = config["usd_to_inr_rate"]
 
     query: dict = {"org_id": org_id, "role": "executive", "is_active": True}
     if body.user_id:
         query["_id"] = body.user_id
+    records = []
+    for person in await users_col.find(query).to_list(None):
+        uid = person["_id"]
+        mine = {"org_id": org_id, "agent_id": uid, "is_deleted": False}
+        meeting_count = await meetings.count_documents(
+            {**mine, "status": "completed", "meeting_date": in_period}
+        )
+        closed = await deals.find({**mine, "status": "closed", "closed_at": in_period}).to_list(None)
+        commission_usd = sum(d["commission_amount"] for d in closed)
 
-    execs = await users_col.find(query).to_list(None)
-    results = []
+        # An approved incentive is paid once: the first payroll run that includes it claims it
+        claimable = {
+            "org_id": org_id, "user_id": uid, "status": "approved",
+            "paid_period": {"$in": [None, period]},
+            "updated_at": {"$lt": f"{next_period}-01"},
+        }
+        await incentives.update_many(claimable, {"$set": {"paid_period": period}})
+        paid = await incentives.find(
+            {"org_id": org_id, "user_id": uid, "status": "approved", "paid_period": period}
+        ).to_list(None)
+        incentives_usd = sum(i["amount"] for i in paid)
 
-    for exec_user in execs:
-        uid = exec_user["_id"]
-        month_str = f"{target_year}-{target_month:02d}"
-
-        from database import meetings, deals
-        meeting_count = await meetings.count_documents({
-            "org_id": org_id,
-            "agent_id": uid,
-            "status": "completed",
-            "meeting_date": {"$regex": f"^{month_str}"},
-        })
-
-        meeting_payout = base_payout * min(meeting_count, target_meetings)
-        bonus = 0.0
-        if meeting_count > target_meetings:
-            bonus = bonus_payout * (meeting_count - target_meetings)
-
-        deal_docs = await deals.find({
-            "org_id": org_id,
-            "agent_id": uid,
-            "status": "closed",
-            "closed_at": {"$regex": f"^{month_str}"},
-        }).to_list(None)
-        commission = sum(d.get("deal_value", 0) * (commission_pct / 100) for d in deal_docs)
-
-        att_count = await attendance.count_documents({
-            "org_id": org_id,
-            "user_id": uid,
-            "date": {"$regex": f"^{month_str}"},
-        })
-
-        incentive_sum = 0.0
-        incentive_docs = await incentives.find({
-            "org_id": org_id,
-            "user_id": uid,
-            "status": "approved",
-        }).to_list(None)
-        incentive_sum = sum(i.get("amount", 0) for i in incentive_docs)
-
-        total = meeting_payout + bonus + commission + incentive_sum
+        last = await payroll.find_one(
+            {"org_id": org_id, "user_id": uid, "year": previous[0], "month": previous[1]}
+        )
+        meeting_payout = round(config["base_payout_per_meeting"] * min(meeting_count, target), 2)
+        bonus = round(config["bonus_payout_above_target"] * max(meeting_count - target, 0), 2)
+        commission = round(commission_usd * rate, 2)
+        incentive_total = round(incentives_usd * rate, 2)
         now = datetime.utcnow().isoformat()
-
         record = {
-            "_id": str(uuid.uuid4()),
-            "org_id": org_id,
-            "user_id": uid,
-            "month": target_month,
-            "year": target_year,
+            "user_name": person.get("full_name", ""),
+            "period": period,
+            "currency": "INR",
+            "usd_to_inr_rate": rate,
             "meeting_count": meeting_count,
+            "target_meetings": target,
             "meeting_payout": meeting_payout,
             "bonus": bonus,
+            "deal_count": len(closed),
+            "commission_usd": round(commission_usd, 2),
             "commission": commission,
-            "attendance_days": att_count,
-            "incentives": incentive_sum,
-            "total": total,
+            "incentives_usd": round(incentives_usd, 2),
+            "incentives": incentive_total,
+            "attendance_days": await attendance.count_documents(
+                {"org_id": org_id, "user_id": uid, "date": in_period}
+            ),
+            "missed_target_twice": bool(
+                last and last.get("meeting_count", 0) < target and meeting_count < target
+            ),
+            "total": round(meeting_payout + bonus + commission + incentive_total, 2),
             "status": "generated",
-            "created_at": now,
+            "generated_by": current_user["_id"],
             "updated_at": now,
         }
-        await payroll.replace_one(
-            {"org_id": org_id, "user_id": uid, "month": target_month, "year": target_year},
-            record,
-            upsert=True,
+        key = {"org_id": org_id, "user_id": uid, "month": body.month, "year": body.year}
+        await payroll.update_one(
+            key, {"$set": record, "$setOnInsert": {"_id": str(uuid.uuid4()), "created_at": now}}, upsert=True
         )
-        results.append(record)
+        records.append(_public(await payroll.find_one(key)))
 
-    return {"generated": len(results), "records": results}
+    if records:
+        await log_audit(current_user, "generate", "payroll", details=f"{period}: {len(records)} payslips")
+    return {"message": f"Generated {len(records)} payslips", "records": records}
+
+
+def _public(doc: dict) -> dict:
+    doc["id"] = doc.pop("_id")
+    return doc
+
+
+async def _payroll_query(user: dict) -> dict:
+    """HR and admins see everyone, team leads their team, everyone else their own payslips."""
+    permissions = set(user.get("permissions", []))
+    query: dict = {"org_id": user["org_id"]}
+    if permissions & {"view_payroll", "manage_payroll"}:
+        return query
+    if "view_team_payroll" in permissions:
+        query["user_id"] = {"$in": await get_visible_user_ids(user)}
+    elif "view_own_payroll" in permissions:
+        query["user_id"] = user["_id"]
+    else:
+        raise HTTPException(403, "Permission 'view_payroll' required")
+    return query
 
 
 @router.get("/payroll")
@@ -118,22 +132,29 @@ async def list_payroll(
     month: Optional[int] = None,
     year: Optional[int] = None,
     user_id: Optional[str] = None,
-    current_user: dict = Depends(require_permission("view_payroll")),
+    current_user: dict = Depends(get_current_user),
 ):
-    query: dict = {"org_id": current_user["org_id"]}
-    if month:
-        query["month"] = month
-    if year:
-        query["year"] = year
-    if user_id:
-        query["user_id"] = user_id
-    elif current_user.get("role") == "executive":
-        query["user_id"] = current_user["_id"]
+    filters: list = [await _payroll_query(current_user)]
+    for field, value in (("month", month), ("year", year), ("user_id", user_id)):
+        if value:
+            filters.append({field: value})
+    docs = await payroll.find({"$and": filters}).sort(
+        [("year", -1), ("month", -1), ("user_name", 1)]
+    ).to_list(None)
+    return [_public(d) for d in docs]
 
-    docs = await payroll.find(query).sort("year", -1).to_list(None)
-    for d in docs:
-        d["id"] = d.pop("_id")
-    return docs
+
+@router.get("/payroll/{payroll_id}/pdf")
+async def download_payslip(payroll_id: str, current_user: dict = Depends(get_current_user)):
+    record = await payroll.find_one({"$and": [await _payroll_query(current_user), {"_id": payroll_id}]})
+    if not record:
+        raise HTTPException(404, "Payslip not found")
+    config = {**DEFAULT_CONFIG, **(await org_config.find_one({"org_id": current_user["org_id"]}) or {})}
+    return Response(
+        render_payslip(record, config["app_name"]),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="payslip_{record["year"]}-{record["month"]:02d}.pdf"'},
+    )
 
 
 # ---- Attendance ----------------------------------------------------------
@@ -229,6 +250,9 @@ async def create_incentive(
     body: IncentiveCreate,
     current_user: dict = Depends(require_permission("manage_incentives")),
 ):
+    person = await users_col.find_one({"_id": body.user_id, "org_id": current_user["org_id"]})
+    if not person:
+        raise HTTPException(404, "User not found")
     now = datetime.utcnow().isoformat()
     doc = {
         "_id": str(uuid.uuid4()),
@@ -244,6 +268,8 @@ async def create_incentive(
         "updated_at": now,
     }
     await incentives.insert_one(doc)
+    await log_audit(current_user, "create", "incentive", doc["_id"],
+                    new={"user": person.get("full_name", ""), "amount": body.amount, "reason": body.reason})
     doc["id"] = doc.pop("_id")
     return doc
 
@@ -251,8 +277,10 @@ async def create_incentive(
 @router.get("/incentives")
 async def list_incentives(
     user_id: Optional[str] = None,
-    current_user: dict = Depends(require_permission("manage_incentives")),
+    current_user: dict = Depends(get_current_user),
 ):
+    if not {"manage_incentives", "approve_incentives"} & set(current_user.get("permissions", [])):
+        raise HTTPException(403, "Permission 'manage_incentives' required")
     query: dict = {"org_id": current_user["org_id"]}
     if user_id:
         query["user_id"] = user_id
@@ -271,7 +299,7 @@ async def approve_incentive(
     if body.status not in ("approved", "rejected"):
         raise HTTPException(400, "status must be 'approved' or 'rejected'")
     result = await incentives.update_one(
-        {"_id": incentive_id, "org_id": current_user["org_id"]},
+        {"_id": incentive_id, "org_id": current_user["org_id"], "status": "pending"},
         {"$set": {
             "status": body.status,
             "approved_by": current_user["_id"],
@@ -279,5 +307,6 @@ async def approve_incentive(
         }},
     )
     if result.matched_count == 0:
-        raise HTTPException(404, "Incentive not found")
+        raise HTTPException(404, "No pending incentive found")
+    await log_audit(current_user, body.status, "incentive", incentive_id)
     return {"message": f"Incentive {body.status}"}

@@ -1,133 +1,127 @@
-from fastapi import APIRouter, HTTPException, Depends
-from database import db
-from auth import get_current_user, require_admin
-from models import generate_uuid
+"""Property inventory: developers -> projects -> unit types, separate for each organization."""
 from datetime import datetime
-from pydantic import BaseModel
 from typing import Optional
 
-router = APIRouter(prefix="/api/v2", tags=["properties-v2"])
+from fastapi import APIRouter, Depends, HTTPException
 
-developers_col = db["developers"]
-projects_col = db["projects"]
-unit_types_col = db["unit_types"]
+from audit import log_audit
+from auth import get_current_user, require_permission
+from database import developers, projects, unit_types
+from models import DeveloperCreate, ProjectCreate, UnitTypeCreate, generate_uuid
 
-# --- Models ---
-class DeveloperCreate(BaseModel):
-    name: str
+router = APIRouter(prefix="/api/v2", tags=["properties"])
 
-class ProjectCreate(BaseModel):
-    developer_id: str
-    name: str
-    location: str = ""
-    booking_start: str = ""
-    description: str = ""
+# Besides the Properties page, anyone who adds leads or meetings needs to pick a unit
+READ_PERMISSIONS = {"view_properties", "manage_properties", "add_lead", "add_meeting"}
 
-class UnitTypeCreate(BaseModel):
-    project_id: str
-    bedroom: str  # studio/1br/2br/3br/4br/5br
-    unit_type: str  # apartment/villa
-    area_sqft: float = 0
-    price_usd: float = 0
 
-# --- Developers ---
-@router.get("/developers")
-async def get_developers(user=Depends(get_current_user)):
-    devs = await developers_col.find({"is_deleted": {"$ne": True}}, {"_id": 0}).to_list(200)
-    return {"developers": devs}
-
-@router.post("/developers")
-async def create_developer(body: DeveloperCreate, admin=Depends(require_admin)):
-    doc = {"id": generate_uuid(), "name": body.name, "is_deleted": False, "created_at": datetime.utcnow().isoformat()}
-    await developers_col.insert_one(doc)
-    doc.pop("_id", None)
+def _safe(doc: dict) -> dict:
+    doc["id"] = doc.pop("_id")
     return doc
 
-@router.delete("/developers/{dev_id}")
-async def archive_developer(dev_id: str, admin=Depends(require_admin)):
-    await developers_col.update_one({"id": dev_id}, {"$set": {"is_deleted": True}})
-    return {"message": "Archived"}
 
-# --- Projects ---
-@router.get("/projects")
-async def get_projects(developer_id: str = None, user=Depends(get_current_user)):
-    query = {"is_deleted": {"$ne": True}}
-    if developer_id:
-        query["developer_id"] = developer_id
-    projects = await projects_col.find(query, {"_id": 0}).to_list(500)
-    return {"projects": projects}
+async def _get(collection, org_id: str, doc_id: str, label: str) -> dict:
+    doc = await collection.find_one({"_id": doc_id, "org_id": org_id, "is_deleted": False})
+    if not doc:
+        raise HTTPException(404, f"{label} not found")
+    return doc
 
-@router.post("/projects")
-async def create_project(body: ProjectCreate, admin=Depends(require_admin)):
-    dev = await developers_col.find_one({"id": body.developer_id})
-    if not dev:
-        raise HTTPException(status_code=404, detail="Developer not found")
+
+async def find_unit(org_id: str, unit_id: str) -> Optional[dict]:
+    """A unit type with its display label, or None if it or anything above it is archived."""
+    try:
+        unit = await _get(unit_types, org_id, unit_id, "Unit type")
+        project = await _get(projects, org_id, unit["project_id"], "Project")
+        developer = await _get(developers, org_id, project["developer_id"], "Developer")
+    except HTTPException:
+        return None
+    unit["label"] = f"{developer['name']} - {project['name']} - {unit['bedroom']} {unit['unit_type']}"
+    return unit
+
+
+async def require_unit(org_id: str, unit_id: str) -> dict:
+    unit = await find_unit(org_id, unit_id)
+    if not unit:
+        raise HTTPException(400, "The selected property is not available")
+    return unit
+
+
+async def _create(collection, user: dict, entity: str, fields: dict) -> dict:
+    fields = {k: v.strip() if isinstance(v, str) else v for k, v in fields.items()}
+    if "name" in fields and not fields["name"]:
+        raise HTTPException(400, "Name is required")
     doc = {
-        "id": generate_uuid(), "developer_id": body.developer_id,
-        "developer_name": dev["name"], "name": body.name,
-        "location": body.location, "booking_start": body.booking_start,
-        "description": body.description, "status": "available",
-        "is_deleted": False, "created_at": datetime.utcnow().isoformat()
+        "_id": generate_uuid(),
+        "org_id": user["org_id"],
+        **fields,
+        "is_deleted": False,
+        "created_by": user["_id"],
+        "created_at": datetime.utcnow().isoformat(),
     }
-    await projects_col.insert_one(doc)
-    doc.pop("_id", None)
-    return doc
+    await collection.insert_one(doc)
+    await log_audit(user, "create", "property", doc["_id"], new=fields, details=entity)
+    return _safe(doc)
 
-@router.put("/projects/{project_id}")
-async def update_project(project_id: str, body: dict, admin=Depends(require_admin)):
-    body.pop("id", None)
-    body["updated_at"] = datetime.utcnow().isoformat()
-    await projects_col.update_one({"id": project_id}, {"$set": body})
-    return {"message": "Updated"}
 
-@router.delete("/projects/{project_id}")
-async def archive_project(project_id: str, admin=Depends(require_admin)):
-    await projects_col.update_one({"id": project_id}, {"$set": {"is_deleted": True}})
+async def _archive(collection, user: dict, entity: str, doc_id: str) -> dict:
+    doc = await _get(collection, user["org_id"], doc_id, entity)
+    await collection.update_one(
+        {"_id": doc_id}, {"$set": {"is_deleted": True, "deleted_at": datetime.utcnow().isoformat()}}
+    )
+    name = doc.get("name") or f"{doc['bedroom']} {doc['unit_type']}"
+    await log_audit(user, "archive", "property", doc_id, details=f"{entity}: {name}")
     return {"message": "Archived"}
 
-# --- Unit Types ---
-@router.get("/unit-types")
-async def get_unit_types(project_id: str = None, user=Depends(get_current_user)):
-    query = {"is_deleted": {"$ne": True}}
-    if project_id:
-        query["project_id"] = project_id
-    units = await unit_types_col.find(query, {"_id": 0}).to_list(1000)
-    return {"unit_types": units}
-
-@router.post("/unit-types")
-async def create_unit_type(body: UnitTypeCreate, admin=Depends(require_admin)):
-    project = await projects_col.find_one({"id": body.project_id})
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    doc = {
-        "id": generate_uuid(), "project_id": body.project_id,
-        "project_name": project["name"], "developer_name": project.get("developer_name",""),
-        "developer_id": project.get("developer_id",""),
-        "bedroom": body.bedroom, "unit_type": body.unit_type,
-        "area_sqft": body.area_sqft, "price_usd": body.price_usd,
-        "is_deleted": False, "created_at": datetime.utcnow().isoformat()
-    }
-    await unit_types_col.insert_one(doc)
-    doc.pop("_id", None)
-    return doc
-
-@router.delete("/unit-types/{unit_id}")
-async def archive_unit_type(unit_id: str, admin=Depends(require_admin)):
-    await unit_types_col.update_one({"id": unit_id}, {"$set": {"is_deleted": True}})
-    return {"message": "Archived"}
 
 @router.get("/property-tree")
-async def get_property_tree(user=Depends(get_current_user)):
-    """Full hierarchy for dropdowns."""
-    devs = await developers_col.find({"is_deleted": {"$ne": True}}, {"_id": 0}).to_list(200)
-    projects = await projects_col.find({"is_deleted": {"$ne": True}}, {"_id": 0}).to_list(500)
-    units = await unit_types_col.find({"is_deleted": {"$ne": True}}, {"_id": 0}).to_list(2000)
-
-    for dev in devs:
-        dev["projects"] = []
-        for p in projects:
-            if p["developer_id"] == dev["id"]:
-                p["unit_types"] = [u for u in units if u["project_id"] == p["id"]]
-                dev["projects"].append(p)
-
+async def property_tree(current_user: dict = Depends(get_current_user)):
+    if not READ_PERMISSIONS & set(current_user.get("permissions", [])):
+        raise HTTPException(403, "Permission 'view_properties' required")
+    query = {"org_id": current_user["org_id"], "is_deleted": False}
+    devs = [_safe(d) for d in await developers.find(query).sort("name", 1).to_list(None)]
+    by_dev: dict = {}
+    by_project: dict = {}
+    for u in await unit_types.find(query).sort("created_at", 1).to_list(None):
+        by_project.setdefault(u["project_id"], []).append(_safe(u))
+    for p in await projects.find(query).sort("name", 1).to_list(None):
+        p = _safe(p)
+        p["unit_types"] = by_project.get(p["id"], [])
+        by_dev.setdefault(p["developer_id"], []).append(p)
+    for d in devs:
+        d["projects"] = by_dev.get(d["id"], [])
     return {"tree": devs}
+
+
+manage = require_permission("manage_properties")
+
+
+@router.post("/developers")
+async def create_developer(body: DeveloperCreate, current_user: dict = Depends(manage)):
+    return await _create(developers, current_user, "Developer", body.model_dump())
+
+
+@router.post("/projects")
+async def create_project(body: ProjectCreate, current_user: dict = Depends(manage)):
+    await _get(developers, current_user["org_id"], body.developer_id, "Developer")
+    return await _create(projects, current_user, "Project", body.model_dump())
+
+
+@router.post("/unit-types")
+async def create_unit_type(body: UnitTypeCreate, current_user: dict = Depends(manage)):
+    await _get(projects, current_user["org_id"], body.project_id, "Project")
+    return await _create(unit_types, current_user, "Unit type", body.model_dump())
+
+
+@router.delete("/developers/{doc_id}")
+async def archive_developer(doc_id: str, current_user: dict = Depends(manage)):
+    return await _archive(developers, current_user, "Developer", doc_id)
+
+
+@router.delete("/projects/{doc_id}")
+async def archive_project(doc_id: str, current_user: dict = Depends(manage)):
+    return await _archive(projects, current_user, "Project", doc_id)
+
+
+@router.delete("/unit-types/{doc_id}")
+async def archive_unit_type(doc_id: str, current_user: dict = Depends(manage)):
+    return await _archive(unit_types, current_user, "Unit type", doc_id)

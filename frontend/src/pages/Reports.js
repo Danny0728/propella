@@ -64,7 +64,7 @@ export default function Reports() {
       ['Total Calls', report.calls?.total],
       ['Attendance Days', report.attendance_days],
       ['Active Heartbeats', report.active_minutes],
-      ['Salary Total', report.salary_total],
+      ['Salary Total (INR)', report.salary_total],
     ];
     const csv = rows.map(r => r.join(',')).join('\n');
     const a = document.createElement('a');
@@ -156,7 +156,7 @@ export default function Reports() {
               <ReportStat label="Total Calls" value={report.calls?.total ?? 0} />
               <ReportStat label="Attendance" value={`${report.attendance_days ?? 0} days`} />
               <ReportStat label="Active Time" value={`${report.active_minutes ?? 0} min`} />
-              <ReportStat label="Salary Total" value={`$${(report.salary_total ?? 0).toLocaleString()}`} />
+              <ReportStat label="Salary Total" value={`Rs. ${(report.salary_total ?? 0).toLocaleString()}`} />
             </div>
 
             {/* Payroll history */}
@@ -168,7 +168,7 @@ export default function Reports() {
                     <div key={i} className="flex justify-between items-center p-3 bg-dark-800/30 rounded-lg text-sm">
                       <span className="text-white">{p.period}</span>
                       <span className="text-dark-400">{p.meeting_count} meetings</span>
-                      <span className="text-green-400 font-medium">${p.total?.toLocaleString()}</span>
+                      <span className="text-green-400 font-medium">Rs. {p.total?.toLocaleString()}</span>
                     </div>
                   ))}
                 </div>

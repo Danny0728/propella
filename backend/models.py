@@ -1,6 +1,6 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
-from datetime import datetime
+from datetime import date, datetime
 import math
 import uuid
 
@@ -191,45 +191,62 @@ class LeadAssignRequest(BaseModel):
 # Properties
 # ---------------------------------------------------------------------------
 
-class PropertyCreate(BaseModel):
+# Amounts end up in JSON and in people's pay, so refuse negatives, NaN and infinity
+MAX_AMOUNT = 1e12
+
+
+def amount(default=..., **kw):
+    return Field(default, allow_inf_nan=False, **{"ge": 0, "le": MAX_AMOUNT, **kw})
+
+
+class DeveloperCreate(BaseModel):
+    name: str
+
+
+class ProjectCreate(BaseModel):
+    developer_id: str
     name: str
     location: str = ""
-    value: float = 0
-    status: str = "available"
+    booking_start: str = ""
     description: str = ""
-    property_type: str = ""
-    bedrooms: Optional[int] = None
-    area_sqft: Optional[float] = None
 
 
-class PropertyUpdate(BaseModel):
-    name: Optional[str] = None
-    location: Optional[str] = None
-    value: Optional[float] = None
-    status: Optional[str] = None
-    description: Optional[str] = None
-    property_type: Optional[str] = None
-    bedrooms: Optional[int] = None
-    area_sqft: Optional[float] = None
+class UnitTypeCreate(BaseModel):
+    project_id: str
+    bedroom: str
+    unit_type: str
+    area_sqft: float = amount(0)
+    price_usd: float = amount(0)
 
 
 # ---------------------------------------------------------------------------
 # Meetings
 # ---------------------------------------------------------------------------
 
+def _valid_date(value):
+    if value is not None:
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("must be a date like 2027-01-31")
+    return value
+
+
 class MeetingCreate(BaseModel):
     lead_id: str
     property_id: Optional[str] = None
     meeting_date: str
     notes: str = ""
-    status: str = "scheduled"
+
+    _date = field_validator("meeting_date")(_valid_date)
 
 
 class MeetingUpdate(BaseModel):
     meeting_date: Optional[str] = None
     notes: Optional[str] = None
     status: Optional[str] = None
-    property_id: Optional[str] = None
+
+    _date = field_validator("meeting_date")(_valid_date)
 
 
 # ---------------------------------------------------------------------------
@@ -239,13 +256,13 @@ class MeetingUpdate(BaseModel):
 class DealCreate(BaseModel):
     lead_id: str
     property_id: str
-    meeting_id: Optional[str] = None
-    deal_value: float
+    deal_value: float = amount(gt=0)
     notes: str = ""
 
 
 class DealUpdate(BaseModel):
     status: Optional[str] = None
+    deal_value: Optional[float] = amount(None, gt=0)
     notes: Optional[str] = None
 
 
@@ -258,14 +275,14 @@ class OrgConfigUpdate(BaseModel):
     dashboard_headline: Optional[str] = None
     total_sales_display: Optional[str] = None
     total_properties_display: Optional[str] = None
-    monthly_target_meetings: Optional[int] = None
-    base_payout_per_meeting: Optional[float] = None
-    bonus_payout_above_target: Optional[float] = None
-    commission_percentage: Optional[float] = None
-    commission_percentage_alt: Optional[float] = None
-    rechurn_days: Optional[int] = None
+    monthly_target_meetings: Optional[int] = Field(None, ge=0, le=1000)
+    base_payout_per_meeting: Optional[float] = amount(None)
+    bonus_payout_above_target: Optional[float] = amount(None)
+    commission_percentage: Optional[float] = amount(None, le=100)
+    commission_percentage_alt: Optional[float] = amount(None, le=100)
+    rechurn_days: Optional[int] = Field(None, ge=1, le=3650)
     currency: Optional[str] = None
-    usd_to_inr_rate: Optional[float] = None
+    usd_to_inr_rate: Optional[float] = amount(None, gt=0)
     show_app_name: Optional[bool] = None
     show_tagline: Optional[bool] = None
     logo_shape: Optional[str] = None
@@ -276,8 +293,8 @@ class OrgConfigUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 
 class PayrollGenerate(BaseModel):
-    month: int
-    year: int
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
     user_id: Optional[str] = None
 
 
@@ -289,7 +306,7 @@ class LocationPing(BaseModel):
 
 class IncentiveCreate(BaseModel):
     user_id: str
-    amount: float
+    amount: float = amount(gt=0)  # USD
     reason: str
 
 

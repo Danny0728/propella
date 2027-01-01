@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends
 
 from database import users
+from audit import log_audit, log_update
 from auth import (
     get_current_user, require_role,
     check_seat_limit, hash_password, effective_permissions,
@@ -89,6 +90,8 @@ async def create_user(
         "updated_at": now,
     }
     await users.insert_one(doc)
+    await log_audit(current_user, "create", "user", user_id,
+                    new={"full_name": body.full_name, "email": body.email, "role": body.role})
     return {**_safe(doc), "temp_password": temp_password}
 
 
@@ -153,6 +156,7 @@ async def update_user(
     )
     if result.matched_count == 0:
         raise HTTPException(404, "User not found")
+    await log_update(current_user, "user", target, update)
     return {"message": "User updated"}
 
 
@@ -178,6 +182,7 @@ async def update_permissions(
         {"_id": user_id},
         {"$set": {"permissions": merged, "extra_permissions": sorted(extras), "updated_at": datetime.utcnow().isoformat()}},
     )
+    await log_update(current_user, "user", target, {"permissions": merged})
     return {"message": "Permissions updated", "permissions": merged}
 
 
@@ -192,6 +197,7 @@ async def deactivate_user(user_id: str, current_user: dict = Depends(require_rol
     )
     if result.matched_count == 0:
         raise HTTPException(404, "User not found")
+    await log_audit(current_user, "deactivate", "user", user_id)
     return {"message": "User deactivated"}
 
 
@@ -204,6 +210,7 @@ async def activate_user(user_id: str, current_user: dict = Depends(require_role(
     )
     if result.matched_count == 0:
         raise HTTPException(404, "User not found")
+    await log_audit(current_user, "activate", "user", user_id)
     return {"message": "User activated"}
 
 
@@ -220,6 +227,7 @@ async def reset_password(user_id: str, current_user: dict = Depends(require_role
     )
     if result.matched_count == 0:
         raise HTTPException(404, "User not found")
+    await log_audit(current_user, "reset_password", "user", user_id)
     return {"message": "Password reset", "temp_password": temp_password}
 
 

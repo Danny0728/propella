@@ -3,6 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import api, { errorMessage } from '../utils/api';
 import { can } from '../utils/roles';
+import UnitSelect from '../components/UnitSelect';
 import {
   Plus, Search, Phone, Edit2, Trash2, X, PhoneCall,
   Upload, Users, StickyNote, RefreshCw, Mail, Tag
@@ -80,7 +81,7 @@ export default function Leads() {
   const [selectedLeads, setSelectedLeads] = useState([]);
   const [formData, setFormData] = useState({
     name: '', phone: '', email: '', source: '', status: 'new',
-    assigned_to: '', description: '', property_interest: '', budget: '', occupation: ''
+    assigned_to: '', description: '', property_interest: '', property_interest_id: '', budget: '', occupation: ''
   });
   const [noteForm, setNoteForm] = useState({ notes: '', meeting_date: '' });
   const [assignForm, setAssignForm] = useState({ mode: 'selective', user_ids: [] });
@@ -153,7 +154,7 @@ export default function Leads() {
       name: lead.name || '', phone: lead.phone || '', email: lead.email || '',
       source: lead.source || '', status: lead.status || 'new',
       assigned_to: lead.assigned_to || '', description: lead.description || '',
-      property_interest: lead.property_interest || '', budget: lead.budget ?? '', occupation: lead.occupation || ''
+      property_interest: lead.property_interest || '', property_interest_id: lead.property_interest_id || '', budget: lead.budget ?? '', occupation: lead.occupation || ''
     });
     setShowForm(true);
   };
@@ -272,7 +273,7 @@ export default function Leads() {
   };
   const resetForm = () => setFormData({
     name: '', phone: '', email: '', source: '', status: 'new',
-    assigned_to: '', description: '', property_interest: '', budget: '', occupation: ''
+    assigned_to: '', description: '', property_interest: '', property_interest_id: '', budget: '', occupation: ''
   });
 
   useEffect(() => {
@@ -478,7 +479,9 @@ export default function Leads() {
                 <div><label className="block text-sm text-dark-300 mb-1">Source</label><input type="text" value={formData.source} onChange={e => setFormData({...formData, source: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
                 <div>
                   <label className="block text-sm text-dark-300 mb-1">Property Interest</label>
-                  <input type="text" value={formData.property_interest} onChange={e => setFormData({...formData, property_interest: e.target.value})} placeholder="e.g. 2 BHK, Marina" className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" />
+                  <UnitSelect value={formData.property_interest_id} emptyLabel="Not decided"
+                    onChange={unit => setFormData({...formData, property_interest_id: unit?.id || '', property_interest: ''})} />
+                  {!formData.property_interest_id && <input type="text" value={formData.property_interest} onChange={e => setFormData({...formData, property_interest: e.target.value})} placeholder="Or describe it, e.g. 2 BHK, Marina" className="mt-2 w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" />}
                 </div>
                 <div><label className="block text-sm text-dark-300 mb-1">Occupation / Profession</label><input type="text" value={formData.occupation} onChange={e => setFormData({...formData, occupation: e.target.value})} placeholder="e.g. Business Owner, Doctor" className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>
                 <div><label className="block text-sm text-dark-300 mb-1">Budget (USD)</label><input type="text" value={formData.budget} onChange={e => setFormData({...formData, budget: e.target.value})} className="w-full px-3 py-2 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm" /></div>

@@ -4,7 +4,7 @@ A multi-tenant real-estate CRM. **FastAPI** + **MongoDB** backend, **React** (Cr
 
 ## Status
 
-The app is part-way through a v1 to v2 rewrite. Only the v2 features are live.
+The app was rewritten from v1 to v2. A few v1 features have not been ported.
 
 | Feature | State |
 |---|---|
@@ -12,11 +12,19 @@ The app is part-way through a v1 to v2 rewrite. Only the v2 features are live.
 | Users, roles and permissions ([rules](docs/PRD_permissions.md)) | Working |
 | Leads: notes, timeline, assignment, archive, re-churn, CSV/Excel upload | Working |
 | Dashboard, user reports, settings | Working |
-| Properties, meetings, deals | UI exists, v2 API not ported yet |
-| Payroll, audit logs | UI exists, not connected to a v2 API yet |
+| Properties, meetings, deals, payroll with PDF payslips, audit log | Working |
+| Incentives, attendance, activity, location | API only, no screen |
 | Lead groups, pipeline, Meta ads, Twilio calling | Not ported, hidden in the UI |
 
 Route files in `backend/routes/` that are not included in `server.py` are v1 code. **Do not mount them as they are:** they have no organization filter and would mix customers' data.
+
+## How pay works
+
+- **Meetings** pay whoever held them, once marked completed. The rate and monthly target are in Settings, in rupees.
+- **Deals** pay the owner of the lead. Marking a lead as won opens a pending deal, which an admin checks, prices and closes. Commission counts in the month the deal closes.
+- **Incentives** are paid once, in the first payroll generated for a month that covers their approval.
+- Commissions and incentives are in USD. Payroll converts them at the organization's rate and stores that rate on the payslip.
+- Payroll covers active executives. Generating a month again updates the same payslips, so generate before deactivating someone who is leaving.
 
 ## Run with Docker Compose
 

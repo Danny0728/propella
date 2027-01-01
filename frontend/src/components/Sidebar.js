@@ -5,7 +5,7 @@ import { useConfig } from '../contexts/ConfigContext';
 import { can } from '../utils/roles';
 import {
   LayoutDashboard, FileText, Building2, Handshake,
-  DollarSign, BarChart2, Settings, LogOut, UserCog, Globe,
+  Calendar, DollarSign, BarChart2, Settings, LogOut, UserCog, Globe,
   Shield,
 } from 'lucide-react';
 
@@ -31,6 +31,8 @@ const LOGO_SHAPE_CLASS = {
 
 export default function Sidebar() {
   const { user, logout } = useAuth();
+  // The platform owner belongs to no organization, so the org pages have nothing to show them
+  const member = user?.is_superadmin ? null : user;
   const { config } = useConfig();
   const navigate = useNavigate();
 
@@ -61,41 +63,44 @@ export default function Sidebar() {
           </Section>
         )}
 
-        <Section label="Main">
+        {member && <Section label="Main">
           <NavLink to="/" end className={navClass}><LayoutDashboard size={16} /> Dashboard</NavLink>
           <NavLink to="/leads" className={navClass}><FileText size={16} /> Leads</NavLink>
-        </Section>
+        </Section>}
 
-        {(can.viewProperties(user) || can.manageDeals(user)) && (
+        {(can.addMeeting(member) || can.viewProperties(member) || can.viewDeals(member)) && (
           <Section label="Sales">
-            {can.viewProperties(user) && (
+            {can.addMeeting(member) && (
+              <NavLink to="/meetings" className={navClass}><Calendar size={16} /> Meetings</NavLink>
+            )}
+            {can.viewProperties(member) && (
               <NavLink to="/properties" className={navClass}><Building2 size={16} /> Properties</NavLink>
             )}
-            {can.manageDeals(user) && (
+            {can.viewDeals(member) && (
               <NavLink to="/deals" className={navClass}><Handshake size={16} /> Deals</NavLink>
             )}
           </Section>
         )}
 
-        {can.managePayroll(user) && (
-          <Section label="HR">
+        {can.viewPayroll(member) && (
+          <Section label="Pay">
             <NavLink to="/payroll" className={navClass}><DollarSign size={16} /> Payroll</NavLink>
           </Section>
         )}
 
-        {can.viewReports(user) && (
+        {can.viewReports(member) && (
           <Section label="Analytics">
             <NavLink to="/reports" className={navClass}><BarChart2 size={16} /> Reports</NavLink>
           </Section>
         )}
 
-        {can.manageUsers(user) && (
+        {can.manageUsers(member) && (
           <Section label="Admin">
             <NavLink to="/admin" className={navClass}><UserCog size={16} /> User Management</NavLink>
-            {can.manageConfig(user) && (
+            {can.manageConfig(member) && (
               <NavLink to="/settings" className={navClass}><Settings size={16} /> Settings</NavLink>
             )}
-            {can.viewAuditLogs(user) && (
+            {can.viewAuditLogs(member) && (
               <NavLink to="/audit" className={navClass}><Shield size={16} /> Audit Logs</NavLink>
             )}
           </Section>

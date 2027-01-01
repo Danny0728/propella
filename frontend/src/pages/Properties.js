@@ -1,14 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import api from '../utils/api';
-import { Plus, ChevronDown, ChevronRight, Trash2, Edit2 } from 'lucide-react';
+import { useToast } from '../contexts/ToastContext';
+import { can } from '../utils/roles';
+import api, { errorMessage } from '../utils/api';
+import { Plus, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 
 const BEDROOM_OPTIONS = ['Studio','1 Bedroom','2 Bedroom','3 Bedroom','4 Bedroom','5 Bedroom'];
 const UNIT_TYPE_OPTIONS = ['Apartment','Villa','Townhouse','Penthouse'];
 
 export default function Properties() {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
+  const toast = useToast();
+  const canManage = can.manageProperties(user);
+  const [loaded, setLoaded] = useState(false);
   const [tree, setTree] = useState([]);
   const [expanded, setExpanded] = useState({});
   const [showAddDev, setShowAddDev] = useState(false);
@@ -18,38 +22,48 @@ export default function Properties() {
   const [projectForm, setProjectForm] = useState({name:'',location:'',booking_start:'',description:''});
   const [unitForm, setUnitForm] = useState({bedroom:'Studio',unit_type:'Apartment',area_sqft:'',price_usd:''});
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       const res = await api.get('/api/v2/property-tree');
-      setTree(res.data.tree || []);
-    } catch(e) { console.error(e); }
-  };
+      setTree(res.data.tree);
+      setLoaded(true);
+    } catch (err) { toast.error(errorMessage(err, 'Could not load properties')); }
+  }, [toast]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [load]);
+
+  // Runs a change, then reloads. Returns false if it failed, so the form stays open.
+  const change = async (request) => {
+    try { await request(); load(); return true; }
+    catch (err) { toast.error(errorMessage(err, 'Could not save')); return false; }
+  };
 
   const toggle = (id) => setExpanded(prev => ({...prev, [id]: !prev[id]}));
 
   const addDeveloper = async () => {
     if (!devName.trim()) return;
-    await api.post('/api/v2/developers', {name: devName});
-    setDevName(''); setShowAddDev(false); load();
+    if (!await change(() => api.post('/api/v2/developers', {name: devName}))) return;
+    setDevName(''); setShowAddDev(false);
   };
 
   const addProject = async (devId) => {
-    await api.post('/api/v2/projects', {...projectForm, developer_id: devId});
+    if (!await change(() => api.post('/api/v2/projects', {...projectForm, developer_id: devId}))) return;
+    setExpanded(prev => ({...prev, [devId]: true}));
     setProjectForm({name:'',location:'',booking_start:'',description:''});
-    setShowAddProject(null); load();
+    setShowAddProject(null);
   };
 
   const addUnit = async (projectId) => {
-    await api.post('/api/v2/unit-types', {...unitForm, project_id: projectId, area_sqft: parseFloat(unitForm.area_sqft)||0, price_usd: parseFloat(unitForm.price_usd)||0});
+    const body = {...unitForm, project_id: projectId, area_sqft: parseFloat(unitForm.area_sqft)||0, price_usd: parseFloat(unitForm.price_usd)||0};
+    if (!await change(() => api.post('/api/v2/unit-types', body))) return;
+    setExpanded(prev => ({...prev, [projectId]: true}));
     setUnitForm({bedroom:'Studio',unit_type:'Apartment',area_sqft:'',price_usd:''});
-    setShowAddUnit(null); load();
+    setShowAddUnit(null);
   };
 
-  const archiveDev = async (id) => { if(window.confirm('Archive developer?')) { await api.delete('/api/v2/developers/'+id); load(); }};
-  const archiveProject = async (id) => { if(window.confirm('Archive project?')) { await api.delete('/api/v2/projects/'+id); load(); }};
-  const archiveUnit = async (id) => { await api.delete('/api/v2/unit-types/'+id); load(); };
+  const archiveDev = async (id) => { if (window.confirm('Archive this developer and everything under it?')) await change(() => api.delete('/api/v2/developers/'+id)); };
+  const archiveProject = async (id) => { if (window.confirm('Archive this project and its units?')) await change(() => api.delete('/api/v2/projects/'+id)); };
+  const archiveUnit = async (id) => { if (window.confirm('Archive this unit type?')) await change(() => api.delete('/api/v2/unit-types/'+id)); };
 
   const fmt = (n) => n ? '$' + Number(n).toLocaleString() : '-';
 
@@ -60,7 +74,7 @@ export default function Properties() {
           <h3 className="text-xl font-bold text-white">Properties</h3>
           <p className="text-dark-400 text-sm">Manage developers, projects and unit types</p>
         </div>
-        {isAdmin && <button onClick={() => setShowAddDev(true)} className="flex items-center gap-2 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-dark-900 font-medium rounded-lg text-sm"><Plus className="w-4 h-4"/>Add Developer</button>}
+        {canManage && <button onClick={() => setShowAddDev(true)} className="flex items-center gap-2 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-dark-900 font-medium rounded-lg text-sm"><Plus className="w-4 h-4"/>Add Developer</button>}
       </div>
 
       {showAddDev && (
@@ -71,7 +85,7 @@ export default function Properties() {
         </div>
       )}
 
-      {tree.length === 0 && <div className="glass rounded-xl p-8 text-center text-dark-400">No developers yet. Add one to get started.</div>}
+      {loaded && tree.length === 0 && <div className="glass rounded-xl p-8 text-center text-dark-400">No developers yet.{canManage && ' Add one to get started.'}</div>}
 
       {tree.map(dev => (
         <div key={dev.id} className="glass rounded-xl overflow-hidden">
@@ -81,7 +95,7 @@ export default function Properties() {
               <span className="text-white font-semibold">{dev.name}</span>
               <span className="text-dark-400 text-xs">{dev.projects?.length || 0} projects</span>
             </div>
-            {isAdmin && <div className="flex gap-2" onClick={e => e.stopPropagation()}>
+            {canManage && <div className="flex gap-2" onClick={e => e.stopPropagation()}>
               <button onClick={() => setShowAddProject(dev.id)} className="px-3 py-1 bg-blue-500/10 text-blue-400 rounded-lg text-xs hover:bg-blue-500/20"><Plus className="w-3 h-3 inline"/> Project</button>
               <button onClick={() => archiveDev(dev.id)} className="p-1.5 bg-red-500/10 text-red-400 rounded hover:bg-red-500/20"><Trash2 className="w-3 h-3"/></button>
             </div>}
@@ -116,7 +130,7 @@ export default function Properties() {
                       {project.booking_start && <span className="text-dark-400 text-xs">📅 {project.booking_start}</span>}
                       <span className="text-dark-500 text-xs">{project.unit_types?.length || 0} units</span>
                     </div>
-                    {isAdmin && <div className="flex gap-2" onClick={e => e.stopPropagation()}>
+                    {canManage && <div className="flex gap-2" onClick={e => e.stopPropagation()}>
                       <button onClick={() => setShowAddUnit(project.id)} className="px-2 py-1 bg-green-500/10 text-green-400 rounded text-xs hover:bg-green-500/20"><Plus className="w-3 h-3 inline"/> Unit</button>
                       <button onClick={() => archiveProject(project.id)} className="p-1 bg-red-500/10 text-red-400 rounded hover:bg-red-500/20"><Trash2 className="w-3 h-3"/></button>
                     </div>}
@@ -154,7 +168,7 @@ export default function Properties() {
                               {unit.area_sqft > 0 && <span className="text-dark-400 text-xs">{unit.area_sqft} sqft</span>}
                               <span className="text-primary-400 text-xs font-medium">{fmt(unit.price_usd)}</span>
                             </div>
-                            {isAdmin && <button onClick={() => archiveUnit(unit.id)} className="p-1 bg-red-500/10 text-red-400 rounded hover:bg-red-500/20"><Trash2 className="w-3 h-3"/></button>}
+                            {canManage && <button onClick={() => archiveUnit(unit.id)} className="p-1 bg-red-500/10 text-red-400 rounded hover:bg-red-500/20"><Trash2 className="w-3 h-3"/></button>}
                           </div>
                         ))}
                       </div>
