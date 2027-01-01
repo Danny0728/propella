@@ -8,7 +8,7 @@ from database import users
 from auth import (
     get_current_user, require_role,
     check_seat_limit, hash_password, effective_permissions,
-    generate_temp_password, get_visible_user_ids, permissions_after_role_change,
+    generate_temp_password, get_visible_user_ids, granted_extras,
     ALL_PERMISSIONS, ROLE_DEFAULT_PERMISSIONS,
 )
 from models import ALL_ROLES, UserCreate, UserUpdate, UserPermissionsUpdate
@@ -138,12 +138,11 @@ async def update_user(
         if target["role"] == "admin":
             raise HTTPException(400, "The organisation's only admin cannot change role")
         _check_assignable_role(update["role"])
-        update["permissions"] = permissions_after_role_change(
-            target["role"], update["role"], target.get("permissions", [])
-        )
+        update["extra_permissions"] = granted_extras(target)
+        update["permissions"] = effective_permissions(update["role"], update["extra_permissions"])
     if "reports_to" in update:
         update["reports_to"] = update["reports_to"] or None
-        if update["reports_to"]:
+        if update["reports_to"] and update["reports_to"] != target.get("reports_to"):
             await _check_reports_to(current_user["org_id"], update["reports_to"], user_id)
     if not update:
         raise HTTPException(400, "Nothing to update")
@@ -170,9 +169,14 @@ async def update_permissions(
 
     # Merge role defaults with extra permissions requested
     merged = effective_permissions(target["role"], body.permissions)
+    # Remember extras separately, so they survive a role that includes them by default
+    requested = set(body.permissions)
+    extras = (requested - set(ROLE_DEFAULT_PERMISSIONS.get(target["role"], []))) | (
+        requested & set(granted_extras(target))
+    )
     await users.update_one(
         {"_id": user_id},
-        {"$set": {"permissions": merged, "updated_at": datetime.utcnow().isoformat()}},
+        {"$set": {"permissions": merged, "extra_permissions": sorted(extras), "updated_at": datetime.utcnow().isoformat()}},
     )
     return {"message": "Permissions updated", "permissions": merged}
 
@@ -212,7 +216,7 @@ async def reset_password(user_id: str, current_user: dict = Depends(require_role
             "password_hash": hash_password(temp_password),
             "must_change_password": True,
             "updated_at": datetime.utcnow().isoformat(),
-        }},
+        }, "$inc": {"token_version": 1}},
     )
     if result.matched_count == 0:
         raise HTTPException(404, "User not found")

@@ -113,13 +113,14 @@ def validate_new_password(password: str):
 # ---------------------------------------------------------------------------
 
 def create_token(user_id: str, org_id: Optional[str], role: str,
-                 permissions: List[str], is_superadmin: bool) -> str:
+                 permissions: List[str], is_superadmin: bool, token_version: int = 0) -> str:
     payload = {
         "user_id": user_id,
         "org_id": org_id,
         "role": role,
         "permissions": permissions,
         "is_superadmin": is_superadmin,
+        "token_version": token_version,
         "exp": datetime.utcnow() + timedelta(hours=JWT_EXPIRY_HOURS),
         "iat": datetime.utcnow(),
     }
@@ -167,6 +168,9 @@ async def get_current_user(request: Request) -> dict:
     user = await users.find_one({"_id": payload["user_id"], "is_active": True})
     if not user:
         raise HTTPException(401, "User not found or inactive")
+    # The version goes up on every password change, which ends all older sessions
+    if payload.get("token_version", 0) != user.get("token_version", 0):
+        raise HTTPException(401, "Session expired. Please log in again.")
     if not await is_org_active(user):
         raise HTTPException(401, "Organization is inactive")
     if user.get("must_change_password") and request.url.path not in PASSWORD_CHANGE_PATHS:
@@ -291,10 +295,12 @@ async def check_seat_limit(org_id: str):
 ALL_PERMISSIONS = {p for perms in ROLE_DEFAULT_PERMISSIONS.values() for p in perms}
 
 
-def permissions_after_role_change(old_role: str, new_role: str, current: List[str]) -> List[str]:
-    """Swap the role defaults but keep the extras an admin granted."""
-    extras = set(current) - set(ROLE_DEFAULT_PERMISSIONS.get(old_role, []))
-    return effective_permissions(new_role, list(extras))
+def granted_extras(user: dict) -> List[str]:
+    """Permissions an admin granted on top of the role. Older accounts only have the merged list."""
+    if "extra_permissions" in user:
+        return user["extra_permissions"]
+    defaults = ROLE_DEFAULT_PERMISSIONS.get(user["role"], [])
+    return sorted(set(user.get("permissions", [])) - set(defaults))
 
 
 def effective_permissions(role: str, extra_permissions: List[str]) -> List[str]:

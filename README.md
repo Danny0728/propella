@@ -58,6 +58,8 @@ Needs Python 3.12, Node 20 and MongoDB.
 cd backend
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env
+# In .env, set JWT_SECRET and change MONGO_URL to mongodb://localhost:27017
 uvicorn server:app --reload --port 8000
 ```
 
@@ -82,6 +84,7 @@ TEST_MONGO_URL=mongodb://localhost:27018 pytest
 
 - New and reset accounts get a random temporary password, which must be changed at first login.
 - Earlier versions gave every account the same password. It is no longer accepted: an admin must reset those users. An organization's admin can still log in with it, but must change it straight away.
+- Changing or resetting a password logs out every other session of that account.
 - To reset a superadmin: `python seed_superadmin.py --email you@example.com --reset`
 
 ## Postman

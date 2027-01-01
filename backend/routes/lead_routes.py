@@ -37,15 +37,16 @@ def _can(user: dict, permission: str) -> bool:
 async def _visible_leads_query(user: dict, deleted: bool = False) -> dict:
     """
     Admins see every lead in the org. Everyone else sees leads assigned to
-    their subtree, plus unassigned leads they created themselves (e.g. uploads).
+    their subtree, plus unassigned leads created in it (e.g. uploads).
 
     Add further filters through "$and" so they can only narrow this, never replace it.
     """
     query: dict = {"org_id": user["org_id"], "is_deleted": deleted}
     if user.get("role") != "admin":
+        visible = await get_visible_user_ids(user)
         query["$or"] = [
-            {"assigned_to": {"$in": await get_visible_user_ids(user)}},
-            {"assigned_to": None, "created_by": user["_id"]},
+            {"assigned_to": {"$in": visible}},
+            {"assigned_to": None, "created_by": {"$in": visible}},
         ]
     return query
 
@@ -134,6 +135,8 @@ async def create_lead(
         "assigned_to": assignee,
         "assignment_history": [_history(assignee, current_user["_id"], now)],
     })
+    if doc["status"] == "not_picked":
+        doc.update(churn_status="holding", churn_date=now)
     await leads.insert_one(doc)
     return _safe(doc)
 
@@ -253,7 +256,7 @@ async def process_rechurn(current_user: dict = Depends(require_role("admin"))):
     cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
 
     due = await leads.find({
-        "org_id": org_id, "is_deleted": False,
+        "org_id": org_id, "is_deleted": False, "status": "not_picked",
         "churn_status": "holding", "churn_date": {"$lte": cutoff},
     }).to_list(None)
     if not due:
@@ -336,19 +339,23 @@ async def bulk_upload(
     now = _now()
     docs, skipped = [], 0
     for row in rows[1:]:
-        values = {
-            field: str(cell).strip()
-            for field, cell in zip(header, row) if field and cell is not None
-        }
-        if not any(values.values()):
+        # Several columns can mean the same field (Phone, Mobile): use the first
+        # filled one, and for phone the first that holds a valid number
+        values, phone = {}, None
+        for field, cell in zip(header, row):
+            text = "" if cell is None else str(cell).strip()
+            if not field or not text:
+                continue
+            values.setdefault(field, text)
+            if field == "phone" and not phone:
+                phone = _valid_phone(text, default_country)
+        if not values:
             continue
-        phone = _valid_phone(values.get("phone", ""), default_country)
         if not phone:
             skipped += 1
             continue
         try:
-            budget = parse_budget(values.get("budget"))
-            values["budget"] = float(budget) if budget else None
+            values["budget"] = parse_budget(values.get("budget"))
         except ValueError:
             # Keep the lead; put the unreadable budget where someone will see it
             note = f"Budget: {values['budget']}"

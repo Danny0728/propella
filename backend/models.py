@@ -1,6 +1,7 @@
 from pydantic import BaseModel, field_validator
 from typing import Optional, List
 from datetime import datetime
+import math
 import uuid
 
 
@@ -114,12 +115,18 @@ LEAD_STATUSES = [
 
 
 def parse_budget(value):
-    """Accept 50000, "50,000" or blank."""
+    """Accept 50000, "50,000" or blank. NaN and infinity are refused: JSON cannot carry them."""
     if isinstance(value, str):
         value = value.replace(",", "").strip()
-        if not value:
-            return None
-    return value
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("must be a number")
+    if not math.isfinite(number):
+        raise ValueError("must be a number")
+    return number
 
 
 class LeadFields(BaseModel):

@@ -42,6 +42,7 @@ async def login(body: LoginRequest):
         user["role"],
         user.get("permissions", []),
         user.get("is_superadmin", False),
+        user.get("token_version", 0),
     )
 
     # Mark attendance for today
@@ -114,6 +115,13 @@ async def change_password(body: ChangePasswordRequest, current_user: dict = Depe
         {"_id": current_user["_id"]},
         {"$set": {"password_hash": hash_password(body.new_password),
                   "must_change_password": False,
-                  "updated_at": datetime.utcnow().isoformat()}}
+                  "updated_at": datetime.utcnow().isoformat()},
+         "$inc": {"token_version": 1}}
     )
-    return {"message": "Password changed"}
+    # Other sessions are now invalid; this one continues on a new token
+    user = await users.find_one({"_id": current_user["_id"]})
+    token = create_token(
+        user["_id"], user.get("org_id"), user["role"], user.get("permissions", []),
+        user.get("is_superadmin", False), user["token_version"],
+    )
+    return {"message": "Password changed", "token": token}

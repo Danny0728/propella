@@ -48,8 +48,9 @@ def test_new_user_must_replace_random_temp_password(client, org):
     assert change(temp).status_code == 400
     assert change("short").status_code == 400
     assert change(auth.LEGACY_SHARED_PASSWORD).status_code == 400
-    assert change("my-new-password").status_code == 200
-    assert client.get("/api/leads", headers=headers).status_code == 200
+    changed = change("my-new-password")
+    assert changed.status_code == 200
+    assert client.get("/api/leads", headers=bearer(changed)).status_code == 200
 
 
 def test_reset_password_forces_change(client, org):
@@ -64,6 +65,21 @@ def test_old_shared_password_is_refused(client, org):
     assert login(client, "exec@acme.com", shared).status_code == 403
     res = login(client, "admin@acme.com", shared)
     assert client.get("/api/leads", headers=bearer(res)).status_code == 403
+
+
+def test_password_change_ends_other_sessions(client, org):
+    intruder, owner = bearer(login(client, "admin@acme.com")), bearer(login(client, "admin@acme.com"))
+    res = client.put("/api/auth/profile/password", headers=owner,
+                     json={"current_password": PASSWORD, "new_password": "a-brand-new-one"})
+    assert client.get("/api/users", headers=intruder).status_code == 401
+    assert client.get("/api/users", headers=bearer(res)).status_code == 200
+    assert client.get("/api/users", headers=bearer(login(client, "admin@acme.com", "a-brand-new-one"))).status_code == 200
+
+
+def test_password_reset_ends_sessions(client, org):
+    old = bearer(login(client, "exec@acme.com"))
+    org.call("admin", "POST", f"/api/users/{org.uid('exec')}/reset-password")
+    assert client.get("/api/auth/me", headers=old).status_code == 401
 
 
 # ---- Orgs ----------------------------------------------------------------
@@ -126,6 +142,25 @@ def test_role_change_swaps_defaults_and_keeps_extras(org):
     perms = org.db.users.find_one({"_id": org.uid("manager")})["permissions"]
     assert perms == auth.effective_permissions("executive", ["bulk_upload_leads"])
     assert "assign_leads" not in perms
+
+
+def test_extras_survive_a_role_that_includes_them(org):
+    url = f"/api/users/{org.uid('exec')}"
+    perms = lambda: org.db.users.find_one({"_id": org.uid("exec")})["permissions"]
+    org.call("admin", "PUT", url + "/permissions", json={"permissions": ["view_reports"]})
+    org.call("admin", "PUT", url, json={"role": "sales_lead"})
+    org.call("admin", "PUT", url + "/permissions", json={"permissions": perms()})  # saved unchanged
+    org.call("admin", "PUT", url, json={"role": "executive"})
+    assert perms() == auth.effective_permissions("executive", ["view_reports"])
+    org.call("admin", "PUT", url + "/permissions", json={"permissions": []})
+    assert perms() == auth.effective_permissions("executive", [])
+
+
+def test_can_edit_user_whose_manager_was_deactivated(org):
+    org.call("admin", "POST", f"/api/users/{org.uid('manager')}/deactivate")
+    res = org.call("admin", "PUT", f"/api/users/{org.uid('exec')}",
+                   json={"phone": "123", "reports_to": org.uid("manager")})
+    assert res.status_code == 200
 
 
 def test_admin_cannot_lock_themselves_out(org):

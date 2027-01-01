@@ -210,3 +210,40 @@ def test_bad_uploads_rejected(org, name, content):
 
 def test_executive_cannot_upload(org):
     assert org.call("exec", "POST", "/api/leads/upload", files={"file": ("a.csv", CSV)}).status_code == 403
+
+
+@pytest.mark.parametrize("budget", ["nan", "inf", "1e999", "abc"])
+def test_unusable_budget_rejected(org, budget):
+    res = org.call("exec", "POST", "/api/leads", json={"phone": "9876543210", "budget": budget})
+    assert res.status_code == 422
+    res = org.call("admin", "POST", "/api/leads/upload",
+                   files={"file": ("a.csv", f"phone,budget\n9876543210,{budget}\n")})
+    assert res.json()["count"] == 1
+    assert org.call("admin", "GET", "/api/leads").json()["leads"][0]["budget"] is None
+
+
+def test_rechurn_ignores_won_leads_still_flagged_by_older_versions(org):
+    lead = org.lead("exec", status="won")
+    org.db.leads.update_one({"_id": lead["id"]}, {"$set": {"churn_status": "holding", "churn_date": "2020-01-01"}})
+    assert org.call("admin", "POST", "/api/leads/process-rechurn").json()["count"] == 0
+
+
+def test_lead_created_as_not_picked_can_be_rechurned(org):
+    lead = org.lead("exec", status="not_picked")
+    assert lead["churn_status"] == "holding" and lead["churn_date"]
+
+
+@pytest.mark.parametrize("text", [
+    "Phone,Mobile\n9876543210,\n", "Phone,Contact\n9876543210,Asha\n", "Contact,Phone\nAsha,9876543210\n",
+])
+def test_upload_with_two_phone_columns(org, text):
+    res = org.call("admin", "POST", "/api/leads/upload", files={"file": ("a.csv", text)})
+    assert res.json()["count"] == 1, res.text
+    assert org.db.leads.find_one()["phone"] == "+919876543210"
+
+
+def test_manager_still_sees_team_lead_after_unassigning(org):
+    lead = org.lead("exec")
+    org.call("manager", "PUT", f"/api/leads/{lead['id']}", json={"assigned_to": None})
+    assert org.lead_ids("manager") == {lead["id"]}
+    assert org.lead_ids("manager2") == set()

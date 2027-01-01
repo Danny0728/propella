@@ -35,7 +35,9 @@ export default function Profile() {
     if (new_password !== confirm) { toast.error('Passwords do not match'); return; }
     if (new_password.length < 8) { toast.error('Password must be at least 8 characters'); return; }
     try {
-      await api.put('/api/auth/profile/password', { current_password, new_password });
+      const res = await api.put('/api/auth/profile/password', { current_password, new_password });
+      // Changing the password ends every older session, including this token
+      localStorage.setItem('token', res.data.token);
       setPwForm(EMPTY_PASSWORDS);
       updateUser({ must_change_password: false });
       toast.success('Password changed');

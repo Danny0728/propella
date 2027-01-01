@@ -196,7 +196,7 @@ export default function Leads() {
   };
 
   const handleBulkUnassign = async () => {
-    if (!window.confirm(`Unassign ${selectedLeads.length} leads?`)) return;
+    if (!window.confirm(`Unassign ${selectedLeads.length} leads?${isAdmin ? '' : ' Leads created outside your team will leave your list.'}`)) return;
     try {
       selectedLeads.forEach(id => {
         const lead = leads.find(l => l.id === id);
@@ -226,6 +226,7 @@ export default function Leads() {
       // Reload lead
       const res = await api.get(`/api/leads/${showNotes.id}`);
       setShowNotes(res.data);
+      loadLeads();
     } catch (err) { toast.error(errorMessage(err, 'Error adding note')); }
   };
 

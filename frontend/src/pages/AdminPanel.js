@@ -227,7 +227,9 @@ export default function AdminPanel() {
   }
 
   const activeUsers = usersList.filter(u => u.is_active);
-  const otherUsers = activeUsers.filter(u => u.id !== editTarget?.id);
+  // Keep the current manager listed even if deactivated, so saving does not hide or lose them
+  const otherUsers = usersList.filter(u =>
+    u.id !== editTarget?.id && (u.is_active || u.id === editTarget?.reports_to));
 
   if (loading) {
     return (
@@ -484,7 +486,7 @@ function UserForm({ form, setForm, allUsers, onSubmit, submitting, submitLabel, 
         <select value={form.reports_to} onChange={set('reports_to')} className="w-full px-4 py-2.5 bg-dark-800 border border-dark-600 rounded-lg text-white text-sm focus:outline-none focus:border-primary-500">
           <option value="">— None —</option>
           {allUsers.map(u => (
-            <option key={u.id} value={u.id}>{u.full_name} ({u.role})</option>
+            <option key={u.id} value={u.id}>{u.full_name} ({u.role}{u.is_active ? '' : ', inactive'})</option>
           ))}
         </select>
       </Field>

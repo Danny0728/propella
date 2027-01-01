@@ -111,7 +111,7 @@ These are not hierarchy positions — they are **extra permissions** an admin ca
 
 Admin can grant additional permissions to any user via the Admin Panel:
 - Endpoint: `PUT /api/users/{user_id}/permissions`
-- Body: `{ "permissions": ["upload_leads", "view_payroll"] }`
+- Body: `{ "permissions": ["bulk_upload_leads", "view_payroll"] }`
 - The backend merges role defaults + extra permissions into the final `permissions` array
 - Stored on the user document and included in the JWT
 

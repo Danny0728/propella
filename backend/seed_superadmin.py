@@ -38,7 +38,8 @@ async def seed(email: str, password: str, reset: bool = False):
         result = await users.update_one(
             {"email": email, "is_superadmin": True},
             {"$set": {"password_hash": hash_password(password),
-                      "updated_at": datetime.utcnow().isoformat()}},
+                      "updated_at": datetime.utcnow().isoformat()},
+             "$inc": {"token_version": 1}},
         )
         if result.matched_count:
             print(f"[+] New password for {email}: {password}")
