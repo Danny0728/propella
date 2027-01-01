@@ -249,7 +249,7 @@ async def assign_leads(
     now = _now()
     for i, lead_id in enumerate(lead_ids):
         assignee = user_ids[i % len(user_ids)]
-        await leads.update_one(
+        before = await leads.find_one_and_update(
             {"_id": lead_id, "org_id": current_user["org_id"]},
             {
                 "$set": {"assigned_to": assignee, "updated_at": now},
@@ -257,6 +257,8 @@ async def assign_leads(
             },
         )
         await log_audit(current_user, "assign", "lead", lead_id, new={"assigned_to": assignee})
+        if before and before.get("status") == "won" and not before.get("assigned_to"):
+            await open_deal_for_won_lead({**before, "assigned_to": assignee}, current_user)
     return {"message": f"Assigned {len(lead_ids)} leads"}
 
 
@@ -443,10 +445,17 @@ async def update_lead(
             update.update(churn_status="none", churn_date=None)
 
     update["updated_at"] = now
-    await leads.update_one({"_id": lead_id}, change)
+    # Only apply this to the lead as it was read. Otherwise a double click could win it twice.
+    unchanged = {"status": lead.get("status"), "assigned_to": lead.get("assigned_to")}
+    result = await leads.update_one({"_id": lead_id, **unchanged}, change)
+    if not result.matched_count:
+        raise HTTPException(409, "Someone else just changed this lead. Refresh and try again.")
     await log_update(current_user, "lead", lead, update)
-    if update.get("status") == "won" and lead.get("status") != "won":
-        await open_deal_for_won_lead({**lead, **update}, current_user)
+    after = {**lead, **update}
+    newly_won = lead.get("status") != "won"
+    first_owner = not lead.get("assigned_to") and after.get("assigned_to")
+    if after["status"] == "won" and (newly_won or first_owner):
+        await open_deal_for_won_lead(after, current_user)
     return {"message": "Lead updated"}
 
 

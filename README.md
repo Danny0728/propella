@@ -20,11 +20,17 @@ Route files in `backend/routes/` that are not included in `server.py` are v1 cod
 
 ## How pay works
 
-- **Meetings** pay whoever held them, once marked completed. The rate and monthly target are in Settings, in rupees.
-- **Deals** pay the owner of the lead. Marking a lead as won opens a pending deal, which an admin checks, prices and closes. Commission counts in the month the deal closes.
+- **Meetings** pay the owner of the lead at the time of booking, once marked completed. The rate and monthly target are in Settings, in rupees. Only an admin can reopen a finished meeting.
+- **Deals** pay the owner of the lead when the deal was opened. Marking a lead as won opens a pending deal, which an admin checks, prices and closes. Commission counts in the month the deal closes. A won lead without an owner gets its deal once it is assigned.
 - **Incentives** are paid once, in the first payroll generated for a month that covers their approval.
 - Commissions and incentives are in USD. Payroll converts them at the organization's rate and stores that rate on the payslip.
-- Payroll covers active executives. Generating a month again updates the same payslips, so generate before deactivating someone who is leaving.
+- Every active executive gets a payslip. So does anyone else who earned something that month, including managers and people who have left.
+- Generating a month again updates the same payslips using the **current** settings and rate. The audit log keeps the old and new totals.
+- Months follow `BUSINESS_TIMEZONE`, which defaults to India.
+
+### Upgrading from an earlier v2 version
+
+If `/api/hr/payroll/generate` was ever used, incentives it already paid are not marked as paid, and the next payroll would pay them again. First set `paid_period` (for example `"2026-12"`) on those records in the `incentives` collection.
 
 ## Run with Docker Compose
 
@@ -52,6 +58,7 @@ Set in `backend/.env`. Never commit that file.
 | `JWT_SECRET` | Yes | Random, at least 32 characters. Changing it logs everyone out. |
 | `MONGO_URL` | Yes in Docker | Defaults to `mongodb://localhost:27017`. |
 | `DB_NAME` | No | Defaults to `propella`. The older name `MONGO_DB` also works. |
+| `BUSINESS_TIMEZONE` | No | Decides which month pay belongs to. Defaults to `Asia/Kolkata`. |
 | `RESEND_API_KEY` | For invites | [Resend](https://resend.com) API key. |
 | `EMAIL_FROM` | No | Sender address for invites. |
 | `APP_URL` | For invites | Public URL of the frontend, used in invite links. |

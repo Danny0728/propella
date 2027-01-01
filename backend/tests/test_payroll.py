@@ -1,10 +1,12 @@
-from datetime import date
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import pytest
 
+from periods import BUSINESS_TIMEZONE
 from test_sales import deal, make_unit, meet
 
-NOW = date.today()
+NOW = datetime.now(BUSINESS_TIMEZONE)
 THIS = {"month": NOW.month, "year": NOW.year}
 NEXT = (NOW.year + NOW.month // 12, NOW.month % 12 + 1)
 
@@ -128,6 +130,54 @@ def test_missed_target_flag_needs_two_months(paid_org):
     assert (pay(3), pay(4)) == (False, True)
 
 
+def test_target_flag_uses_the_target_of_its_own_month(paid_org):
+    org = paid_org
+    org.db.meetings.insert_many([{
+        "_id": f"{month}{i}", "org_id": "acme", "agent_id": org.uid("exec"), "is_deleted": False,
+        "status": "completed", "meeting_date": f"2026-0{month}-05",
+    } for month in (3, 4) for i in range(2)])
+    generate(org, {"month": 3, "year": 2026})
+    org.call("admin", "PUT", "/api/config", json={"monthly_target_meetings": 5})
+    assert generate(org, {"month": 4, "year": 2026})[org.uid("exec")]["missed_target_twice"] is False
+
+
+def test_concurrent_runs_make_one_payslip_each(paid_org):
+    for month in range(1, 9):
+        run = lambda _: generate(paid_org, {"month": month, "year": 2026})
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(run, range(4)))
+        assert paid_org.db.payroll.count_documents({"month": month}) == 3
+
+
+def test_everyone_who_earned_is_paid(paid_org):
+    org, unit = paid_org, make_unit(paid_org)
+    for who in ("manager", "exec"):
+        d = deal(org, org.lead(who), unit, 5000).json()
+        org.call("admin", "PUT", f"/api/deals/{d['id']}", json={"status": "closed"})
+    org.call("admin", "POST", f"/api/users/{org.uid('exec')}/deactivate")
+    slips = generate(org)
+    assert slips[org.uid("manager")]["total"] == slips[org.uid("exec")]["total"] == 4000
+    assert org.uid("manager2") not in slips
+
+
+def test_deal_month_follows_local_time(paid_org):
+    d = deal(paid_org, paid_org.lead("exec"), make_unit(paid_org), 5000).json()
+    # 1 February 02:00 in India
+    paid_org.db.deals.update_one({"_id": d["id"]}, {"$set": {"status": "closed", "closed_at": "2026-01-31T20:30:00"}})
+    pay = lambda m: generate(paid_org, {"month": m, "year": 2026})[paid_org.uid("exec")]["deal_count"]
+    assert (pay(1), pay(2)) == (0, 1)
+
+
+def test_changed_totals_are_audited(paid_org):
+    generate(paid_org)
+    incentive(paid_org)
+    generate(paid_org)
+    generate(paid_org)  # nothing changed, nothing logged
+    logs = paid_org.call("admin", "GET", "/api/audit-logs?entity_type=payroll").json()["logs"]
+    changed = [x for x in logs if x["old_value"]["total"] is not None]
+    assert [(x["old_value"]["total"], x["new_value"]["total"]) for x in changed] == [(0, 800)]
+
+
 # ---- Audit log -----------------------------------------------------------
 
 def test_audit_log_records_changes_without_secrets(paid_org, rival):
@@ -137,7 +187,7 @@ def test_audit_log_records_changes_without_secrets(paid_org, rival):
     org.call("admin", "POST", f"/api/users/{org.uid('exec2')}/reset-password")
     org.call("admin", "PUT", "/api/config", json={"app_name": "New", "usd_to_inr_rate": 80})
     logs = org.call("admin", "GET", "/api/audit-logs").json()
-    assert logs["total"] == 4
+    assert logs["total"] == 4, logs
     by_action = {(x["entity_type"], x["action"]): x for x in logs["logs"]}
     change = by_action["lead", "update"]
     assert (change["old_value"], change["new_value"]) == ({"status": "new"}, {"status": "contacted"})
@@ -155,3 +205,9 @@ def test_audit_log_records_changes_without_secrets(paid_org, rival):
 ])
 def test_config_rejects_values_that_break_pay(org, body):
     assert org.call("admin", "PUT", "/api/config", json=body).status_code == 422
+
+
+def test_config_created_by_upsert_can_be_audited(org):
+    for name in ("One", "Two"):
+        org.call("admin", "PUT", "/api/config", json={"app_name": name})
+    assert org.call("admin", "GET", "/api/audit-logs").json()["total"] == 2

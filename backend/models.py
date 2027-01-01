@@ -226,7 +226,7 @@ class UnitTypeCreate(BaseModel):
 def _valid_date(value):
     if value is not None:
         try:
-            date.fromisoformat(value)
+            return date.fromisoformat(value).isoformat()
         except ValueError:
             raise ValueError("must be a date like 2027-01-31")
     return value

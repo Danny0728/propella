@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from audit import log_audit, log_update
 from auth import get_current_user, get_visible_user_ids, require_permission, require_role
-from database import meetings
+from database import meetings, users
 from models import MeetingCreate, MeetingUpdate, generate_uuid
 from routes.lead_routes import get_visible_lead
 from routes.property_routes_v2 import require_unit
@@ -56,6 +56,10 @@ async def create_meeting(
 ):
     lead = await get_visible_lead(body.lead_id, current_user)
     unit = await require_unit(current_user["org_id"], body.property_id) if body.property_id else None
+    # Like deals, a meeting counts for the lead's owner, whoever books it
+    agent = current_user
+    if lead.get("assigned_to"):
+        agent = await users.find_one({"_id": lead["assigned_to"], "org_id": current_user["org_id"]}) or agent
     now = datetime.utcnow().isoformat()
     doc = {
         "_id": generate_uuid(),
@@ -65,12 +69,13 @@ async def create_meeting(
         "lead_phone": lead.get("phone", ""),
         "property_id": unit["_id"] if unit else None,
         "property_name": unit["label"] if unit else "",
-        "agent_id": current_user["_id"],
-        "agent_name": current_user.get("full_name", ""),
+        "agent_id": agent["_id"],
+        "agent_name": agent.get("full_name", ""),
         "meeting_date": body.meeting_date,
         "notes": body.notes,
         "status": "scheduled",
         "is_deleted": False,
+        "created_by": current_user["_id"],
         "created_at": now,
         "updated_at": now,
     }

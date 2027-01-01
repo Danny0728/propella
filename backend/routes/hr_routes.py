@@ -3,6 +3,8 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Depends, Response
 from typing import Optional
 
+from pymongo.errors import DuplicateKeyError
+
 from audit import log_audit
 from database import (
     payroll, attendance, activity_logs, meetings, deals,
@@ -11,6 +13,7 @@ from database import (
 from auth import get_current_user, get_visible_user_ids, require_permission
 from models import PayrollGenerate, LocationPing, HeartbeatRequest, IncentiveCreate, IncentiveApprove
 from payslip import render_payslip
+from periods import day_start_utc, local_month
 from routes.config_routes import DEFAULT_CONFIG
 
 router = APIRouter(prefix="/api/hr", tags=["hr"])
@@ -25,39 +28,51 @@ async def generate_payroll(
     body: PayrollGenerate,
     current_user: dict = Depends(require_permission("manage_payroll")),
 ):
-    """Create or refresh the month's payslips for active executives."""
+    """
+    Create or refresh the month's payslips: one for every active executive, and one
+    for anybody else who earned something, such as a manager or someone who has left.
+    """
     org_id = current_user["org_id"]
     period = f"{body.year}-{body.month:02d}"
-    if period > datetime.utcnow().strftime("%Y-%m"):
+    if period > local_month():
         raise HTTPException(400, "Payroll cannot be generated for a future month")
     next_period = f"{body.year + body.month // 12}-{body.month % 12 + 1:02d}"
     previous = (body.year - 1, 12) if body.month == 1 else (body.year, body.month - 1)
-    in_period = {"$gte": f"{period}-01", "$lt": f"{next_period}-01"}
+    in_period = {"$gte": f"{period}-01", "$lt": f"{next_period}-01"}  # plain dates
+    start, end = day_start_utc(f"{period}-01"), day_start_utc(f"{next_period}-01")  # timestamps
 
     config = {**DEFAULT_CONFIG, **(await org_config.find_one({"org_id": org_id}) or {})}
     target = config["monthly_target_meetings"]
     rate = config["usd_to_inr_rate"]
 
-    query: dict = {"org_id": org_id, "role": "executive", "is_active": True}
+    held = {"org_id": org_id, "is_deleted": False, "status": "completed", "meeting_date": in_period}
+    sold = {"org_id": org_id, "is_deleted": False, "status": "closed", "closed_at": {"$gte": start, "$lt": end}}
+    # An approved incentive is paid once: the first payroll run that includes it claims it
+    due = {
+        "org_id": org_id, "status": "approved",
+        "paid_period": {"$in": [None, period]}, "updated_at": {"$lt": end},
+    }
+    this_month = {"org_id": org_id, "month": body.month, "year": body.year}
+    earners = {
+        *await meetings.distinct("agent_id", held),
+        *await deals.distinct("agent_id", sold),
+        *await incentives.distinct("user_id", due),
+        *await payroll.distinct("user_id", this_month),
+    }
+    query: dict = {"$and": [
+        {"org_id": org_id},
+        {"$or": [{"role": "executive", "is_active": True}, {"_id": {"$in": list(earners)}}]},
+    ]}
     if body.user_id:
-        query["_id"] = body.user_id
+        query["$and"].append({"_id": body.user_id})
     records = []
     for person in await users_col.find(query).to_list(None):
         uid = person["_id"]
-        mine = {"org_id": org_id, "agent_id": uid, "is_deleted": False}
-        meeting_count = await meetings.count_documents(
-            {**mine, "status": "completed", "meeting_date": in_period}
-        )
-        closed = await deals.find({**mine, "status": "closed", "closed_at": in_period}).to_list(None)
+        meeting_count = await meetings.count_documents({**held, "agent_id": uid})
+        closed = await deals.find({**sold, "agent_id": uid}).to_list(None)
         commission_usd = sum(d["commission_amount"] for d in closed)
 
-        # An approved incentive is paid once: the first payroll run that includes it claims it
-        claimable = {
-            "org_id": org_id, "user_id": uid, "status": "approved",
-            "paid_period": {"$in": [None, period]},
-            "updated_at": {"$lt": f"{next_period}-01"},
-        }
-        await incentives.update_many(claimable, {"$set": {"paid_period": period}})
+        await incentives.update_many({**due, "user_id": uid}, {"$set": {"paid_period": period}})
         paid = await incentives.find(
             {"org_id": org_id, "user_id": uid, "status": "approved", "paid_period": period}
         ).to_list(None)
@@ -89,21 +104,29 @@ async def generate_payroll(
                 {"org_id": org_id, "user_id": uid, "date": in_period}
             ),
             "missed_target_twice": bool(
-                last and last.get("meeting_count", 0) < target and meeting_count < target
+                last and person["role"] == "executive" and meeting_count < target
+                and last.get("meeting_count", 0) < last.get("target_meetings", target)
             ),
             "total": round(meeting_payout + bonus + commission + incentive_total, 2),
             "status": "generated",
             "generated_by": current_user["_id"],
             "updated_at": now,
         }
-        key = {"org_id": org_id, "user_id": uid, "month": body.month, "year": body.year}
-        await payroll.update_one(
-            key, {"$set": record, "$setOnInsert": {"_id": str(uuid.uuid4()), "created_at": now}}, upsert=True
-        )
+        key = {**this_month, "user_id": uid}
+        # The ID is built from the key, so two runs at once cannot create two payslips
+        new = {"_id": f"{org_id}-{uid}-{period}", "created_at": now}
+        try:
+            before = await payroll.find_one_and_update(key, {"$set": record, "$setOnInsert": new}, upsert=True)
+        except DuplicateKeyError:
+            before = await payroll.find_one_and_update(key, {"$set": record})
         records.append(_public(await payroll.find_one(key)))
+        old_total = before["total"] if before else None
+        if old_total != record["total"]:
+            await log_audit(current_user, "generate", "payroll", records[-1]["id"],
+                            old={"total": old_total}, new={"total": record["total"]},
+                            details=f"{person.get('full_name', '')}, {period}: Rs. {record['total']:,.2f}"
+                                    + (f" (was Rs. {old_total:,.2f})" if before else ""))
 
-    if records:
-        await log_audit(current_user, "generate", "payroll", details=f"{period}: {len(records)} payslips")
     return {"message": f"Generated {len(records)} payslips", "records": records}
 
 

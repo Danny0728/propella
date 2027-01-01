@@ -81,6 +81,9 @@ async def get_live_exchange_rate(user=Depends(require_permission("manage_config"
             res = await client.get("https://open.er-api.com/v6/latest/USD")
             data = res.json()
             rate = data["rates"]["INR"]
+            before = await org_config.find_one({"org_id": user["org_id"]}) or {}
+            await log_update(user, "config", {**DEFAULT_CONFIG, **before, "_id": user["org_id"]},
+                             {"usd_to_inr_rate": rate}, details="Live rate")
             await org_config.update_one(
                 {"org_id": user["org_id"]},
                 {"$set": {"usd_to_inr_rate": rate, "rate_updated_at": datetime.utcnow().isoformat()}},
@@ -107,7 +110,7 @@ async def update_config(req: OrgConfigUpdate, admin=Depends(require_permission("
 
     await org_config.update_one({"org_id": org_id}, {"$set": update_data}, upsert=True)
 
-    await log_update(admin, "config", {"_id": org_id, **DEFAULT_CONFIG, **before}, update_data)
+    await log_update(admin, "config", {**DEFAULT_CONFIG, **before, "_id": org_id}, update_data)
 
     config = await org_config.find_one({"org_id": org_id}, {"_id": 0})
     return {**DEFAULT_CONFIG, **config}

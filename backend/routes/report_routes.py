@@ -3,6 +3,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Depends
 
 from auth import require_permission, get_visible_user_ids
+from periods import day_start_utc
 from database import (
     users, meetings, deals, call_logs,
     payroll, attendance, activity_logs,
@@ -60,11 +61,11 @@ async def user_report(
     # Deals
     deals_closed = await deals.count_documents({
         "org_id": org_id, "agent_id": user_id, "is_deleted": False, "status": "closed",
-        "closed_at": {"$gte": start, "$lt": end},
+        "closed_at": {"$gte": day_start_utc(start), "$lt": day_start_utc(end)},
     })
     comm_pipeline = [
         {"$match": {"org_id": org_id, "agent_id": user_id, "is_deleted": False, "status": "closed",
-                    "closed_at": {"$gte": start, "$lt": end}}},
+                    "closed_at": {"$gte": day_start_utc(start), "$lt": day_start_utc(end)}}},
         {"$group": {"_id": None, "total": {"$sum": "$commission_amount"}}},
     ]
     comm_result = await deals.aggregate(comm_pipeline).to_list(1)

@@ -85,6 +85,9 @@ export default function Meetings() {
                   {m.notes && <span className="text-dark-500">{m.notes}</span>}
                 </div>
               </div>
+              {m.status !== 'scheduled' && user?.role === 'admin' && (
+                <button onClick={() => updateStatus(m.id, 'scheduled')} className="px-3 py-1.5 bg-dark-700 text-dark-300 hover:bg-dark-600 rounded text-xs">Reopen</button>
+              )}
               {m.status === 'scheduled' && (
                 <div className="flex gap-2">
                   <button onClick={() => updateStatus(m.id, 'completed')} className="px-3 py-1.5 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded text-xs flex items-center gap-1"><Check className="w-3 h-3" />Done</button>
